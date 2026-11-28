@@ -1,0 +1,25 @@
+[package]
+name = "ansible-lint"
+version = "26.11.1"
+edition = "2021"
+license = "GPL-3.0-or-later"
+description = "Unofficial Rust port of ansible-lint v26.11.1"
+publish = false
+
+[[bin]]
+name = "ansible-lint"
+path = "src/main.rs"
+
+[dependencies]
+fancy-regex = "0.14"
+ignore = "0.4"
+indexmap = "2"
+once_cell = "1"
+regex = "1"
+serde_json = { version = "=1.0.140", features = ["preserve_order"] }
+sha2 = "0.10"
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+debug = false
