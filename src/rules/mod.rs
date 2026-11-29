@@ -142,6 +142,46 @@ impl<'a> Ctx<'a> {
     }
 }
 
+/// The Python exception class of a message that a rule raised. The rules
+/// keep only the text, so the class is derived from the text of the Python
+/// errors that the rules emulate.
+fn python_exception_type(msg: &str) -> &'static str {
+    let quoted = msg.len() >= 2
+        && msg.starts_with('\'')
+        && msg.ends_with('\'')
+        && !msg[1..msg.len() - 1].contains('\'');
+    if quoted {
+        "KeyError"
+    } else if msg.contains("has no attribute") {
+        "AttributeError"
+    } else if msg.contains("index out of range") {
+        "IndexError"
+    } else if msg.contains("not in tuple") {
+        "ValueError"
+    } else if msg.contains("is not iterable")
+        || msg.contains("has no len()")
+        || msg.contains("not subscriptable")
+        || msg.contains("JSON serializable")
+        || msg.contains("unhashable")
+        || msg.contains("expected string or bytes-like")
+        || msg.contains("unexpected type")
+    {
+        "TypeError"
+    } else {
+        "Exception"
+    }
+}
+
+/// `_logger.debug("Ignored exception details", exc_info=True)`: the frames
+/// of the original are not known, only the header and the exception.
+fn log_exception_details(msg: &str) {
+    crate::log_debug!(
+        "Ignored exception details\nTraceback (most recent call last):\n  File \"<unknown>\", line 0, in <unknown>\n{}: {}",
+        python_exception_type(msg),
+        msg
+    );
+}
+
 pub trait Rule: Send + Sync {
     fn id(&self) -> &'static str;
     /// Class name of the original (used in a warning message).
@@ -736,6 +776,7 @@ impl RulesCollection {
                         file.repr(),
                         e
                     );
+                    log_exception_details(&e);
                 }
                 (Err(p), _) => {
                     let msg = p
@@ -750,6 +791,7 @@ impl RulesCollection {
                         file.repr(),
                         msg
                     );
+                    log_exception_details(&msg);
                 }
             }
         };
