@@ -210,7 +210,9 @@ fn apply(state: &mut State, opt: &Opt, values: Vec<String>, explicit_none: bool)
             let mut values: Option<Vec<String>> = None;
             if !explicit_none {
                 if let Some(v) = first {
-                    if o.lintables.is_empty() && Path::new(&v).exists() {
+                    // Python's Path("") is the current directory
+                    let exists = v.is_empty() || Path::new(&v).exists();
+                    if o.lintables.is_empty() && exists {
                         o.lintables = vec![v];
                         values = Some(vec![]);
                     } else {
@@ -284,8 +286,10 @@ pub fn parse_args(arguments: &[String]) -> Result<Options, Fatal> {
         i += 1;
         if only_positional || !looks_like_option(arg) {
             positionals.push(arg.clone());
-            // argparse stores positionals as soon as they are consumed
-            state.opts.lintables = positionals.clone();
+            // argparse stores positionals as soon as they are consumed; the
+            // action is "extend", so a value that `--fix` took as a lintable
+            // stays in front
+            state.opts.lintables.push(arg.clone());
             continue;
         }
         if arg == "--" {

@@ -1415,6 +1415,9 @@ pub fn get_lintables(options: &Options) -> Vec<Arc<Lintable>> {
     let mut lintables: Vec<Arc<Lintable>> = Vec::new();
     if !options.lintables.is_empty() {
         for arg in &options.lintables {
+            // Python's Path("") is ".", so an empty argument is the current
+            // directory (it comes from `--fix=` before the file arguments)
+            let arg = if arg.is_empty() { "." } else { arg.as_str() };
             lintables.push(Lintable::new(arg));
         }
     } else {

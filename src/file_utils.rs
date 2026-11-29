@@ -844,7 +844,11 @@ pub fn discover_lintables(options: &Options) -> Vec<String> {
     } else {
         options.lintables.clone()
     };
-    let paths: Vec<PathBuf> = lintables.iter().map(PathBuf::from).collect();
+    // Python's Path("") is "."
+    let paths: Vec<PathBuf> = lintables
+        .iter()
+        .map(|l| PathBuf::from(if l.is_empty() { "." } else { l.as_str() }))
+        .collect();
     get_all_files(&paths, &options.exclude_paths)
         .iter()
         .map(|p| pyutil::path_str(p))
