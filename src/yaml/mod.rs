@@ -1,5 +1,6 @@
 //! YAML support: scanner, parser/composer, and the YAML 1.1 data loader.
 
+pub mod comments;
 pub mod parser;
 pub mod scanner;
 pub mod value;

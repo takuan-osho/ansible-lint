@@ -50,6 +50,8 @@ pub struct Map {
     pub skipped_rules: Vec<String>,
     /// Kept for parity with the original `__file__` key.
     pub file: Option<Arc<str>>,
+    /// Character offsets (start, end) of the mapping in the source text.
+    pub span: Option<(usize, usize)>,
 }
 
 impl Map {
@@ -586,6 +588,7 @@ impl<'a> Constructor<'a> {
                     items: Vec::with_capacity(flat.len()),
                     skipped_rules: Vec::new(),
                     file: self.file.clone(),
+                    span: Some((node.start.index, node.end.index)),
                 };
                 for (k, v) in &flat {
                     let key = self.construct(k)?;

@@ -1294,3 +1294,27 @@ pub fn tokenize(text: &str) -> (Vec<Token>, Option<YamlError>) {
         }
     }
 }
+
+/// `str()` of a marked YAML error in PyYAML (marks without a buffer).
+pub fn marked_error_str(e: &YamlError) -> String {
+    let mut lines = Vec::new();
+    if let Some(c) = &e.context {
+        lines.push(c.clone());
+    }
+    if let Some(m) = &e.context_mark {
+        if m.line != e.problem_mark.line || m.column != e.problem_mark.column {
+            lines.push(format!(
+                "  in \"<unicode string>\", line {}, column {}",
+                m.line + 1,
+                m.column + 1
+            ));
+        }
+    }
+    lines.push(e.problem.clone());
+    lines.push(format!(
+        "  in \"<unicode string>\", line {}, column {}",
+        e.problem_mark.line + 1,
+        e.problem_mark.column + 1
+    ));
+    lines.join("\n")
+}

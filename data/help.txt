@@ -1,0 +1,71 @@
+usage: ansible-lint [-h] [-P | -L | -T]
+                    [-f {brief,full,md,json,codeclimate,quiet,pep8,sarif}]
+                    [--sarif-file SARIF_FILE] [-q]
+                    [--profile {min,basic,moderate,safety,shared,production}]
+                    [--project-dir PROJECT_DIR] [-r RULESDIR] [-R] [-s]
+                    [--fix [WRITE_LIST]] [--show-relpath] [-t TAGS] [-v]
+                    [-x SKIP_LIST] [--generate-ignore] [-w WARN_LIST]
+                    [--enable-list ENABLE_LIST] [--nocolor] [--force-color]
+                    [--exclude EXCLUDE_PATHS [EXCLUDE_PATHS ...]]
+                    [-c CONFIG_FILE] [-i IGNORE_FILE]
+                    [--yamllint-file YAMLLINT_FILE] [--offline | --no-offline]
+                    [--version]
+                    [lintables ...]
+
+positional arguments:
+  lintables             One or more files or paths. When missing it will enable auto-detection mode.
+
+options:
+  -h, --help            show this help message and exit
+  -P, --list-profiles   List all profiles.
+  -L, --list-rules      List all the rules.
+  -T, --list-tags       List all the tags and the rules they cover.
+  -f, --format {brief,full,md,json,codeclimate,quiet,pep8,sarif}
+                        stdout formatting, json being an alias for codeclimate. (default: None)
+  --sarif-file SARIF_FILE
+                        SARIF output file
+  -q                    quieter, reduce verbosity, can be specified twice.
+  --profile {min,basic,moderate,safety,shared,production}
+                        Specify which rules profile to be used.
+  --project-dir PROJECT_DIR
+                        Location of project/repository, autodetected based on location of configuration file.
+  -r, --rules-dir RULESDIR
+                        Specify custom rule directories. Add -R to keep using embedded rules from @RULES_DIR@
+  -R                    Keep default rules when using -r
+  -s, --strict          Return non-zero exit code on warnings as well as errors
+  --fix [WRITE_LIST]    Allow ansible-lint to perform auto-fixes, including YAML reformatting. You can limit the effective rule transforms (the 'write_list') by passing a keywords 'all' or 'none' or a comma separated list of rule ids or rule tags. YAML reformatting happens whenever '--fix' or '--fix=' is used. '--fix' and '--fix=all' are equivalent: they allow all transforms to run. Presence of --fix in command overrides config file value.
+  --show-relpath        Display path relative to CWD
+  -t, --tags TAGS       only check rules whose id/tags match these values
+  -v                    Increase verbosity level (-vv for more)
+  -x, --skip-list SKIP_LIST
+                        only check rules whose id/tags do not match these values.             e.g: --skip-list=name,run-once
+  --generate-ignore     Generate a text file '.ansible-lint-ignore' that ignores all found violations. Each line contains filename and rule id separated by a space.
+  -w, --warn-list WARN_LIST
+                        only warn about these rules, unless overridden in config file. Current version default value is: experimental, jinja[spacing], fqcn[deep]
+  --enable-list ENABLE_LIST
+                        activate optional rules by their tag name
+  --nocolor             disable colored output, same as NO_COLOR=1
+  --force-color         Force colored output, same as FORCE_COLOR=1
+  --exclude EXCLUDE_PATHS [EXCLUDE_PATHS ...]
+                        path to directories or files to skip. This option is repeatable.
+  -c, --config-file CONFIG_FILE
+                        Specify configuration file to use. By default it will look for '.ansible-lint', '.ansible-lint.yml', '.ansible-lint.yaml', '.config/ansible-lint.yml', or '.config/ansible-lint.yaml'
+  -i, --ignore-file IGNORE_FILE
+                        Specify ignore file to use. By default it will look for '.ansible-lint-ignore' or '.config/ansible-lint-ignore.txt'
+  --yamllint-file YAMLLINT_FILE
+                        Specify yamllint config file to use. By default it will look for '.yamllint', '.yamllint.yaml', '.yamllint.yml', '~/.config/yamllint/config' or environment variables XDG_CONFIG_HOME and YAMLLINT_CONFIG_FILE.
+  --offline, --no-offline
+                        Disable installation of requirements.yml and schema refreshing
+  --version
+
+The following environment variables are also recognized but there is no guarantee that they will work in future versions:
+
+ANSIBLE_LINT_CUSTOM_RULESDIR: Used for adding another folder into the lookup path for new rules.
+
+ANSIBLE_LINT_IGNORE_FILE: Define it to override the name of the default ignore file `.ansible-lint-ignore`
+
+ANSIBLE_LINT_WRITE_TMP: Tells linter to dump fixes into different temp files instead of overriding original. Used internally for testing.
+
+ANSIBLE_LINT_SKIP_SCHEMA_UPDATE: Tells ansible-lint to skip schema refresh.
+
+ANSIBLE_LINT_NODEPS: Avoids installing content dependencies and avoids performing checks that would fail when modules are not installed. Far less violations will be reported.
