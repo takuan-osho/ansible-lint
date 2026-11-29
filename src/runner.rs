@@ -117,6 +117,9 @@ fn tokenize(value: &str) -> (Vec<String>, Vec<(String, String)>) {
 struct ChildError {
     message: Option<String>,
     lintable: Arc<Lintable>,
+    /// The tag keeps the id of the rule the error was created with, while
+    /// the match itself is reported by `load-failure`.
+    tag: &'static str,
 }
 
 /// Number of worker threads (CPU count, limited by cgroups on Linux).
@@ -693,7 +696,7 @@ impl<'a> Runner<'a> {
                             self.rules.internal("load-failure"),
                             &e.lintable,
                             e.message,
-                            None,
+                            Some(e.tag.to_string()),
                             1,
                             None,
                             String::new(),
@@ -716,6 +719,7 @@ impl<'a> Runner<'a> {
         let fail = |message: Option<String>| ChildError {
             message,
             lintable: lintable.clone(),
+            tag: "load-failure",
         };
         let data: Arc<Node> = if lintable.kind == "role" {
             let mut role = Map::new();
@@ -882,6 +886,7 @@ impl<'a> Runner<'a> {
                         "A malformed block was encountered while loading a block.".into(),
                     ),
                     lintable: lintable.clone(),
+                    tag: "internal-error",
                 })
             }
             Value::Seq(s) => s.clone(),
@@ -913,6 +918,7 @@ impl<'a> Runner<'a> {
                     return Err(ChildError {
                         message: Some(e.message),
                         lintable: lintable.clone(),
+                        tag: "parser-error",
                     });
                 }
                 let module = task.module().to_string();
@@ -931,6 +937,7 @@ impl<'a> Runner<'a> {
                                 "Failed to find required 'name' key in {module}"
                             )),
                             lintable: Lintable::new(&first),
+                            tag: "internal-error",
                         })
                     }
                     Some(n) => match n.as_str() {
@@ -941,6 +948,7 @@ impl<'a> Runner<'a> {
                                     "Value assigned to 'name' key on '{module}' is not a string."
                                 )),
                                 lintable: Lintable::new(&first),
+                                tag: "parser-error",
                             })
                         }
                     },
@@ -990,6 +998,7 @@ impl<'a> Runner<'a> {
                             return Err(ChildError {
                                 message: None,
                                 lintable: lintable.clone(),
+                                tag: "load-failure",
                             });
                         };
                         results.extend(self.look_for_role_files(&basedir, name));

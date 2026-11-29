@@ -20,3 +20,4 @@ pub mod formatters;
 pub mod plugin_docs;
 pub mod rules;
 pub mod runner;
+pub mod mockings;

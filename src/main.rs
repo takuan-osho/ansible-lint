@@ -242,7 +242,40 @@ fn run(argv: Vec<String>) -> Result<i32, Fatal> {
         }
     }
     if !listing {
+        backend.load_paths_from_ansible();
+        ansible_lint::mockings::perform_mockings(&options)?;
+        if let Some(mock_root) = options.mock_root() {
+            if ansible_lint::mockings::has_collection_mocks(&options) {
+                let p = pyutil::path_str(&mock_root.join("collections"));
+                if !backend.config().collections_paths.contains(&p) {
+                    backend.config_mut().collections_paths.push(p);
+                }
+            }
+            if ansible_lint::mockings::has_plain_module_mocks(&options) {
+                let p = pyutil::path_str(&mock_root.join("modules"));
+                if !backend.config().default_module_path.contains(&p) {
+                    backend.config_mut().default_module_path.push(p);
+                    let paths = backend.config().default_module_path.clone();
+                    backend.update_env("ANSIBLE_LIBRARY", &paths);
+                }
+            }
+            if ansible_lint::mockings::has_plain_role_mocks(&options) {
+                let p = pyutil::path_str(&mock_root.join("roles"));
+                if !backend.config().default_roles_path.contains(&p) {
+                    backend.config_mut().default_roles_path.insert(0, p);
+                    let paths = backend.config().default_roles_path.clone();
+                    backend.update_env("ANSIBLE_ROLES_PATH", &paths);
+                }
+            }
+        }
+        if let Some(cache_dir) = &options.cache_dir {
+            let target = pyutil::path_str(&cache_dir.join("collections"));
+            let cfg = backend.config_mut();
+            cfg.collections_paths.retain(|p| *p != target);
+            cfg.collections_paths.insert(0, target);
+        }
         backend.prepare_ansible_paths();
+        backend.finalize_env();
     }
 
     let collection = rules::RulesCollection::new(&options, rules::builtin::all_rules());
@@ -293,6 +326,7 @@ fn run(argv: Vec<String>) -> Result<i32, Fatal> {
 
     let application = App::new(&options);
     application.render_matches(&result.matches);
+    ansible_lint::mockings::perform_mockings_cleanup(&options);
     file_utils::cleanup_temp_files();
     release_lock(lock);
     Ok(application.report_outcome(&result.matches, &result.files, mark_as_success))

@@ -34,6 +34,10 @@ pub trait AnsibleBackend: Send + Sync {
     /// --syntax-check` succeeds).
     fn has_playbook(&self, playbook: &str) -> bool;
 
+    /// Names of the available become plugins, sorted
+    /// (`ansible-doc --json -l -t become`).
+    fn become_plugins(&self) -> Result<Vec<String>, String>;
+
     /// Environment variables used for Ansible commands.
     fn environ(&self) -> &HashMap<String, String>;
 
@@ -204,6 +208,8 @@ pub struct CliBackend {
     environ: HashMap<String, String>,
     config: AnsibleConfig,
     version: OnceLock<Result<String, String>>,
+    version_output: OnceLock<CommandOutput>,
+    become_plugins: OnceLock<Result<Vec<String>, String>>,
     playbook_cache: std::sync::Mutex<HashMap<String, bool>>,
 }
 
@@ -243,8 +249,61 @@ impl CliBackend {
             environ,
             config,
             version: OnceLock::new(),
+            version_output: OnceLock::new(),
+            become_plugins: OnceLock::new(),
             playbook_cache: std::sync::Mutex::new(HashMap::new()),
         }
+    }
+
+    fn version_output(&self) -> CommandOutput {
+        self.version_output
+            .get_or_init(|| self.run(&["ansible", "--version"], &[]))
+            .clone()
+    }
+
+    /// Take the collection paths from `ansible --version` (they reflect the
+    /// whole Ansible configuration) and add the Python site directory of
+    /// Ansible, like ansible-compat does.
+    pub fn load_paths_from_ansible(&mut self) {
+        let out = self.version_output();
+        if out.rc != 0 {
+            return;
+        }
+        let mut site: Option<String> = None;
+        for line in out.stdout.lines() {
+            let line = line.trim();
+            if let Some(v) = line.strip_prefix("ansible collection location = ") {
+                let paths = split_paths(v);
+                if !paths.is_empty() {
+                    self.config.collections_paths = paths;
+                }
+            } else if let Some(v) = line.strip_prefix("ansible python module location = ") {
+                if let Some(parent) = Path::new(v.trim()).parent() {
+                    site = Some(parent.to_string_lossy().into_owned());
+                }
+            }
+        }
+        if let Some(site) = site {
+            if !self.config.collections_paths.contains(&site) {
+                self.config.collections_paths.push(site);
+            }
+        }
+    }
+
+    /// Final environment tweaks (ansible-compat sets these on every run).
+    pub fn finalize_env(&mut self) {
+        let mut unique: Vec<String> = Vec::new();
+        for p in &self.config.collections_paths {
+            if !unique.contains(p) {
+                unique.push(p.clone());
+            }
+        }
+        self.environ
+            .insert("ANSIBLE_DEBUG".to_string(), "0".to_string());
+        self.environ
+            .insert("ANSIBLE_VERBOSE_TO_STDERR".to_string(), "True".to_string());
+        self.environ
+            .insert("ANSIBLE_COLLECTIONS_PATH".to_string(), unique.join(":"));
     }
 
     pub fn set_env(&mut self, key: &str, value: &str) {
@@ -341,7 +400,7 @@ impl AnsibleBackend for CliBackend {
     fn version(&self) -> Result<String, String> {
         self.version
             .get_or_init(|| {
-                let out = self.run(&["ansible", "--version"], &[]);
+                let out = self.version_output();
                 if out.rc != 0 {
                     return Err(format!(
                         "Unable to find a working copy of ansible executable. {}",
@@ -350,7 +409,10 @@ impl AnsibleBackend for CliBackend {
                 }
                 // `ansible [core 2.22.0]`
                 let first = out.stdout.lines().next().unwrap_or("");
-                let re = regex::Regex::new(r"ansible(?:-core)? \[(?:core|base) ([^\]]+)\]|ansible ([\d.]+\S*)").unwrap();
+                let re = regex::Regex::new(
+                    r"ansible(?:-core)? \[(?:core|base) ([^\]]+)\]|ansible ([\d.]+\S*)",
+                )
+                .unwrap();
                 match re.captures(first) {
                     Some(c) => Ok(c
                         .get(1)
@@ -392,6 +454,22 @@ impl AnsibleBackend for CliBackend {
             .unwrap()
             .insert(playbook.to_string(), ok);
         ok
+    }
+
+    fn become_plugins(&self) -> Result<Vec<String>, String> {
+        self.become_plugins
+            .get_or_init(|| {
+                let out = self.run(&["ansible-doc", "--json", "-l", "-t", "become"], &[]);
+                let parsed: serde_json::Value =
+                    serde_json::from_str(&out.stdout).map_err(|e| e.to_string())?;
+                let obj = parsed
+                    .as_object()
+                    .ok_or_else(|| "Unexpected output from ansible-doc".to_string())?;
+                let mut keys: Vec<String> = obj.keys().cloned().collect();
+                keys.sort();
+                Ok(keys)
+            })
+            .clone()
     }
 
     fn environ(&self) -> &HashMap<String, String> {

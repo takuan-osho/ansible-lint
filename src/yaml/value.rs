@@ -295,7 +295,13 @@ impl Node {
             Value::Map(m) => {
                 let mut o = serde_json::Map::new();
                 for (k, v) in &m.items {
-                    o.insert(k.py_str(), v.to_json());
+                    let key = match &k.v {
+                        Value::Bool(true) => "true".to_string(),
+                        Value::Bool(false) => "false".to_string(),
+                        Value::Null => "null".to_string(),
+                        _ => k.py_str(),
+                    };
+                    o.insert(key, v.to_json());
                 }
                 J::Object(o)
             }
@@ -494,6 +500,8 @@ pub struct Constructor<'a> {
     anchors: &'a HashMap<String, CNode>,
     file: Option<Arc<str>>,
     depth: usize,
+    /// PyYAML `SafeLoader` behavior: `!vault` and `!unsafe` are unknown tags.
+    pub safe: bool,
 }
 
 impl<'a> Constructor<'a> {
@@ -502,6 +510,7 @@ impl<'a> Constructor<'a> {
             anchors: &doc.anchors,
             file,
             depth: 0,
+            safe: false,
         }
     }
 
@@ -564,6 +573,11 @@ impl<'a> Constructor<'a> {
                                     ))
                                 }
                             }
+                        } else if self.safe {
+                            return Err(cerr(
+                                &format!("could not determine a constructor for the tag '{t}'"),
+                                node.start,
+                            ));
                         } else if t == "!vault" || t == "!vault-encrypted" {
                             return Ok(Node::at(Value::Vault(value.clone()), pos));
                         } else if t == "!unsafe" {
@@ -594,7 +608,7 @@ impl<'a> Constructor<'a> {
             }
             CKind::Seq { items, .. } => {
                 if let Some(t) = tag {
-                    if t != "!" && !t.starts_with(YAML_TAG) && t != "!unsafe" {
+                    if t != "!" && !t.starts_with(YAML_TAG) && (t != "!unsafe" || self.safe) {
                         return Err(cerr(
                             &format!("could not determine a constructor for the tag '{t}'"),
                             node.start,
@@ -609,7 +623,7 @@ impl<'a> Constructor<'a> {
             }
             CKind::Map { pairs, .. } => {
                 if let Some(t) = tag {
-                    if t != "!" && !t.starts_with(YAML_TAG) && t != "!unsafe" {
+                    if t != "!" && !t.starts_with(YAML_TAG) && (t != "!unsafe" || self.safe) {
                         return Err(cerr(
                             &format!("could not determine a constructor for the tag '{t}'"),
                             node.start,
@@ -735,4 +749,27 @@ pub fn load(text: &str, file: Option<Arc<str>>) -> Result<Option<Node>, YamlErro
         1 => result.pop(),
         _ => Some(Node::new(Value::Seq(result))),
     })
+}
+
+/// Load one document like PyYAML `yaml.load(text, Loader=SafeLoader)`.
+pub fn load_safe(text: &str) -> Result<Option<Node>, YamlError> {
+    let docs = super::parser::compose_all_rt(text)?;
+    if docs.len() > 1 {
+        return Err(YamlError {
+            context: Some("expected a single document in the stream".into()),
+            context_mark: Some(docs[0].start),
+            problem: "but found another document".into(),
+            problem_mark: docs[1].start,
+            kind: "composer",
+        });
+    }
+    let Some(doc) = docs.first() else {
+        return Ok(None);
+    };
+    let Some(root) = &doc.root else {
+        return Ok(None);
+    };
+    let mut c = Constructor::new(doc, None);
+    c.safe = true;
+    Ok(Some(c.construct(root)?))
 }

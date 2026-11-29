@@ -5,6 +5,7 @@ use once_cell::sync::Lazy;
 
 pub mod helpers;
 mod meta;
+pub mod name;
 mod simple;
 mod tasks2;
 mod tasks3;
@@ -54,6 +55,9 @@ static RULES: Lazy<Vec<&'static dyn Rule>> = Lazy::new(|| {
         leak!(tasks3::RoleNames),
         leak!(tasks3::GalaxyRule),
         leak!(tasks3::NoFreeFormRule),
+        leak!(name::NameRule),
+        leak!(name::BecomeUserWithoutBecomeRule),
+        leak!(name::ValidateSchemaRule),
         leak!(meta::GalaxyVersionIncorrectRule),
         leak!(meta::CheckRequiresAnsibleVersion),
         leak!(meta::RoleArgumentSpec),
