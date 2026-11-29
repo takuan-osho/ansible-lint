@@ -12,6 +12,7 @@ pub mod cli;
 pub mod config;
 pub mod file_utils;
 pub mod skip_utils;
+pub mod transformer;
 pub mod utils;
 pub mod ansible;
 pub mod app;

@@ -188,7 +188,13 @@ impl Rule for FQCNBuiltinsRule {
                     if play.is_null() {
                         continue;
                     }
-                    result.extend(self.matchplay(file, play, ctx));
+                    let mut found = self.matchplay(file, play, ctx);
+                    for m in found.iter_mut() {
+                        if m.match_type.is_none() {
+                            m.match_type = Some("play");
+                        }
+                    }
+                    result.extend(found);
                 }
             }
         }

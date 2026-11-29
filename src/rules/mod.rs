@@ -369,7 +369,13 @@ pub fn default_matchyaml<R: Rule + ?Sized>(
     match &data.v {
         Value::Map(_) => {
             if !should_skip_play(&data, rule.id()) {
-                matches.extend(rule.matchplay(file, &data, ctx));
+                let mut found = rule.matchplay(file, &data, ctx);
+                for m in found.iter_mut() {
+                    if m.match_type.is_none() {
+                        m.match_type = Some("play");
+                    }
+                }
+                matches.extend(found);
             }
         }
         Value::Seq(items) => {
@@ -377,7 +383,13 @@ pub fn default_matchyaml<R: Rule + ?Sized>(
                 if should_skip_play(play, rule.id()) {
                     continue;
                 }
-                matches.extend(rule.matchplay(file, play, ctx));
+                let mut found = rule.matchplay(file, play, ctx);
+                for m in found.iter_mut() {
+                    if m.match_type.is_none() {
+                        m.match_type = Some("play");
+                    }
+                }
+                matches.extend(found);
             }
         }
         _ => {}

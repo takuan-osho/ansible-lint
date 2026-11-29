@@ -344,6 +344,9 @@ fn run(argv: Vec<String>) -> Result<i32, Fatal> {
             return Err(Fatal::exit(config::RC_INVALID_CONFIG));
         }
     }
+    if !options.write_list().is_empty() {
+        ansible_lint::transformer::fix(&options, &mut result, &collection, &env)?;
+    }
     let application = App::new(&options);
     application.render_matches(&result.matches);
     ansible_lint::mockings::perform_mockings_cleanup(&options);

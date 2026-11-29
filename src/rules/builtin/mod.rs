@@ -11,7 +11,7 @@ mod meta;
 pub mod name;
 mod simple;
 mod tasks2;
-mod tasks3;
+pub mod tasks3;
 mod var_naming;
 mod yaml_rule;
 mod syntax_check;

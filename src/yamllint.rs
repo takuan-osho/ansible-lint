@@ -245,6 +245,40 @@ const DEFAULT_CONF: &str = include_str!("../data/yamllint-default.yaml");
 const ANSIBLE_LINT_CONF: &str = include_str!("../data/.yamllint");
 
 impl YamlLintConfig {
+    /// Settings of the YAML formatter (`FormattedYAML._defaults_from_yamllint_config`).
+    pub fn fmt_config(&self) -> crate::yaml::rt_data::FmtConfig {
+        let mut config = crate::yaml::rt_data::FmtConfig::default();
+        for (rule, conf) in &self.rules {
+            let Some(conf) = conf else { continue };
+            match rule.as_str() {
+                "document-start" => config.explicit_start = conf.bool("present"),
+                "document-end" => config.explicit_end = conf.bool("present"),
+                "line-length" => config.width = conf.int("max"),
+                "braces" => {
+                    let min = conf.int("min-spaces-inside");
+                    if min != 0 {
+                        config.min_spaces_inside = min;
+                    }
+                    let max = conf.int("max-spaces-inside");
+                    if max != 0 {
+                        config.max_spaces_inside = max;
+                    }
+                }
+                "indentation" => {
+                    config.indent_sequences =
+                        !matches!(conf.get("indent-sequences"), Some(Opt::Bool(false)));
+                }
+                "quoted-strings" => match conf.get("quote-type") {
+                    Some(Opt::Str(s)) if s == "single" => config.preferred_quote = '\'',
+                    Some(Opt::Str(s)) if s == "double" => config.preferred_quote = '"',
+                    _ => {}
+                },
+                _ => {}
+            }
+        }
+        config
+    }
+
     /// Parse a configuration text (with its `extends` chain).
     fn from_text(text: &str) -> Result<YamlLintConfig, ConfigError> {
         let (raw, extends, ignore) = parse_raw_rules(text)?;
