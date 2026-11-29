@@ -77,6 +77,7 @@ fn token_id(kind: Option<&TokenKind>) -> &'static str {
     match kind {
         Some(TokenKind::StreamStart) => "<stream start>",
         Some(TokenKind::StreamEnd) | None => "<stream end>",
+        Some(TokenKind::Comment(_)) => "<comment>",
         Some(TokenKind::Directive { .. }) => "<directive>",
         Some(TokenKind::DocumentStart) => "<document start>",
         Some(TokenKind::DocumentEnd) => "<document end>",
