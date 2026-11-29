@@ -1,4 +1,55 @@
-# Comparison scripts
+# Compatibility score
+
+`score.sh` compares the port with the original ansible-lint (the oracle) and
+prints a score per part and a total. A unit is one output line (parts 1, 2;
+plus one for the exit code) or one case (parts 3, 4).
+
+| part | what | unit |
+|------|------|------|
+| 1 | `--offline -f pep8 examples test/fixtures` in a copy of the original repository | line of stdout + log, exit code |
+| 2 | lint of a sanitised copy of real playbooks, whole tree and each top-level playbook | line, exit code |
+| 3 | `fixtree.sh` (`--fix` cases, compare the file trees) plus `--fix` on the playbook copy | case |
+| 4 | `clicmp.sh` (CLI cases: `cases1.txt` and `cli_cases.txt`) | case |
+
+```sh
+export TOOLS=...     # has venv/ (original ansible-lint + ansible-core) and repo/ (copy of the original repository)
+export ORIG=...      # the original checkout
+export OUT_DIR=...   # results
+export WORK_DIR=...  # scratch space
+export PLAYBOOKS=... # copy of real playbooks: no ansible.cfg, no inventory, no secrets (optional)
+export CASES=...     # directory with ftcases1.txt and cases1.txt (default $TOOLS/w)
+tests/compat/score.sh all      # or 1, 2, 3, 4; `total` adds the files of the parts
+```
+
+Notes:
+
+* The runs use a private `HOME` and a private copy of the original
+  repository. With `--offline` both tools keep the mock files below
+  `~/.ansible`; in a shared home, parallel runs delete them.
+* `lib.sh` holds the filters. They remove what is machine dependent
+  (Python warnings that name the site-packages path of the original, the
+  frames of a Python traceback, timings, the random names of temporary
+  playbooks) and sort the log *records*: the original keeps its files in a
+  Python `set`, so the order of the log lines of different files changes from
+  run to run.
+* Do not run two parts that share a directory at the same time.
+
+## Known differences that are not fixed
+
+* `--version` lists only ansible-core (the original lists more packages).
+* The order of Python sets in two messages (`args[module]` mutually
+  exclusive, the `--fix` acceptable values) is random in the original.
+* The first error of `schema[...]` can depend on the order of a Python set
+  (`additionalProperties` of jsonschema) when a file has several errors.
+* Custom Python rules (`-r`) are not supported.
+* `-vv` and more: the debug dumps of Python objects (`Options(...)`,
+  yamllint rule dictionaries) are not copied.
+* `--fix=` (empty value) followed by a lintable: the original uses the whole
+  directory (an argparse effect); the port rejects the empty value.
+* The Python warning records that name the Python installation
+  (`AnsibleWarning`, e.g. `display.py:722`, `warnings.py:24`) are not copied.
+
+# Single comparison scripts
 
 These scripts run the original ansible-lint (the oracle) and the Rust port on
 the same input and show the differences. They are not part of `cargo test`:

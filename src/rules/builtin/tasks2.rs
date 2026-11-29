@@ -610,13 +610,13 @@ impl Rule for ComplexityRule {
         if file.kind != "playbook" {
             return vec![];
         }
-        let len = match data.get("tasks").map(|t| &t.v) {
+        let len = match data.get("tasks").map(|t| (&t.v, t.py_type_name())) {
             None => 0,
-            Some(Value::Seq(s)) => s.len(),
-            Some(Value::Map(m)) => m.len(),
-            Some(Value::Str(s)) => s.chars().count(),
-            Some(_) => {
-                ctx.raise("object has no len()");
+            Some((Value::Seq(s), _)) => s.len(),
+            Some((Value::Map(m), _)) => m.len(),
+            Some((Value::Str(s), _)) => s.chars().count(),
+            Some((_, t)) => {
+                ctx.raise(format!("object of type '{t}' has no len()"));
                 return vec![];
             }
         };

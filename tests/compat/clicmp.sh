@@ -4,21 +4,25 @@
 # private copy of the original repository) and compares stdout, stderr
 # (both filtered the same way) and the exit code.
 # Needs: TOOLS (with venv/), RS_ROOT, OUT_DIR.
+HERE=$(cd "$(dirname "$0")" && pwd)
+. "$HERE/lib.sh"
 D=${2:?directory}
-NEW=${RS_ROOT:?}/target/release/ansible-lint
-O=${OUT_DIR:?}/cli
+NEW=${NEW:-${RS_ROOT:?}/target/release/ansible-lint}
+O=${OUT_DIR:?}/cli_$(basename "$1" .txt)
 cd "$D" || exit 9
 export PATH=${TOOLS:?}/venv/bin:$PATH NO_COLOR=1
 mkdir -p "$O"
-filt() { grep -v "DeprecationWarning\|display.py\|_constructor.py\|display.warning\|tracemalloc\|PATH altered" "$1" | grep -v '^[[:space:]]*$'; }
 n=0; bad=0
 while IFS= read -r line; do
   [ -z "$line" ] && continue
   n=$((n+1))
+  rsync -a --delete "$TOOLS/repo/" "$D/"
   eval "ansible-lint $line" > "$O/$n.old.out" 2> "$O/$n.old.err"; orc=$?
+  rsync -a --delete "$TOOLS/repo/" "$D/"
   eval "$NEW $line" > "$O/$n.new.out" 2> "$O/$n.new.err"; nrc=$?
   st=""
-  cmp -s "$O/$n.old.out" "$O/$n.new.out" || st="$st STDOUT"
+  norm "$O/$n.old.out" > "$O/$n.old.nout"; norm "$O/$n.new.out" > "$O/$n.new.nout"
+  cmp -s "$O/$n.old.nout" "$O/$n.new.nout" || st="$st STDOUT"
   [ "$orc" = "$nrc" ] || st="$st RC($orc/$nrc)"
   filt "$O/$n.old.err" > "$O/$n.old.log"
   filt "$O/$n.new.err" > "$O/$n.new.log"

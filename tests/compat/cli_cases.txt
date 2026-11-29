@@ -1,0 +1,59 @@
+--offline -f pep8 examples/playbooks/become.yml -t bogus-tag
+--offline -f pep8 --offline examples/playbooks/example.yml
+--offline -f pep8 -vv examples/playbooks/example.yml
+--offline -f pep8 -vvv examples/playbooks/become.yml
+--offline -f pep8 --exclude examples/playbooks/tasks examples/playbooks/become.yml examples/playbooks/tasks/x.yml
+--offline -f pep8 -x name -x yaml examples/playbooks/example.yml
+--offline -f pep8 --skip-list name examples/playbooks/example.yml
+--offline -f pep8 --warn-list name examples/playbooks/example.yml
+--offline -f pep8 --enable-list fqcn examples/playbooks/example.yml
+--offline -f pep8 --profile safety examples/playbooks/example.yml
+--offline -f pep8 --profile moderate examples/playbooks/example.yml
+--offline -f pep8 --profile shared examples/playbooks/example.yml
+--offline -f pep8 --strict examples/playbooks/example.yml
+--offline -f pep8 -t formatting examples/playbooks/example.yml
+--offline -f pep8 -t formatting,idiom examples/playbooks/become.yml
+--offline -f json examples/playbooks/become.yml
+--offline -f sarif examples/playbooks/become.yml
+--offline -f md examples/playbooks/become.yml
+--offline -f codeclimate examples/playbooks/become.yml
+--offline -f full examples/playbooks/become.yml
+--offline -f brief examples/playbooks/become.yml
+--offline -f quiet examples/playbooks/become.yml
+--offline -f pep8 examples/roles/name_prefix examples/playbooks/become.yml
+--offline -f pep8 examples/roles
+--offline -f pep8 examples/playbooks/tasks
+--offline -f pep8 examples/playbooks/roles
+--offline -f pep8 examples/collection
+--offline -f pep8 examples/playbooks/collections
+--offline -f pep8 test/fixtures/formatting-before
+--offline -f pep8 -L examples/playbooks/example.yml
+--offline -L -f json
+--offline -T -f json
+--offline -P -f plain
+-L -f pep8
+-T -f md
+--help -f pep8
+--offline -f pep8 --config-file examples/playbooks/.ansible-lint examples/playbooks/become.yml
+--offline -f pep8 -c /nonexistent/config.yml examples/playbooks/become.yml
+--offline -f pep8 -i /nonexistent/ignore examples/playbooks/become.yml
+--offline -f pep8 --yamllint-file /nonexistent examples/playbooks/become.yml
+--offline -f pep8 --fix=bogus,name examples/playbooks/become.yml
+--offline -f pep8 --fix= examples/playbooks/become.yml
+--offline -f pep8 --project-dir /nonexistent examples/playbooks/become.yml
+--offline -f pep8 -v examples/playbooks/syntax-error.yml
+--offline -f pep8 examples/playbooks/does-not-exist.yml examples/playbooks/become.yml
+--offline -f pep8 /nonexistent-dir
+--offline -f pep8 --exclude
+--offline -f pep8 -t
+--offline -f pep8 --nocolor --force-color examples/playbooks/become.yml
+--offline -f pep8 -q -q examples/playbooks/become.yml
+--offline -f pep8 --show-relpath -v examples/playbooks/become.yml
+--offline -f pep8 -r examples/rules -R examples/playbooks/become.yml
+--offline --format=pep8 examples/playbooks/become.yml
+--offline -f pep8 --sarif-file=/dev/null examples/playbooks/become.yml
+--offline -f pep8 --extra-vars foo=bar examples/playbooks/become.yml
+--offline -f pep8 examples/playbooks/become.yml --unknown-option
+--offline -f pep8 --skip-list=
+--offline -f json examples/playbooks/vars/vault_encrypted.yml
+--offline -f json examples/playbooks/vars/vault_full.yml examples/playbooks/vars/vault_partial.yml

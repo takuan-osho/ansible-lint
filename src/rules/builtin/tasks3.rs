@@ -139,7 +139,7 @@ impl Rule for NoFormattingInWhenRule {
             Value::Seq(s) => s.iter().collect(),
             Value::Map(_) | Value::Str(_) => vec![],
             _ => {
-                ctx.raise("object is not iterable");
+                ctx.raise(format!("'{}' object is not iterable", roles.py_type_name()));
                 return errors;
             }
         };
@@ -204,7 +204,7 @@ fn contains_slash(n: &Node) -> Result<bool, String> {
         Value::Str(s) => Ok(s.contains('/')),
         Value::Seq(items) => Ok(items.iter().any(|i| i.as_str() == Some("/"))),
         Value::Map(m) => Ok(m.contains_key("/")),
-        _ => Err("argument of type is not iterable".into()),
+        _ => Err(format!("argument of type '{}' is not iterable", n.py_type_name())),
     }
 }
 
@@ -236,13 +236,13 @@ impl RoleNames {
                 ctx.raise("object has no attribute 'get'");
                 return vec![];
             }
-            let deps: Vec<Node> = match data.get("dependencies").map(|d| &d.v) {
+            let deps: Vec<Node> = match data.get("dependencies").map(|d| (&d.v, d.py_type_name())) {
                 None => vec![],
-                Some(Value::Seq(s)) => s.clone(),
-                Some(Value::Map(m)) => m.items.iter().map(|(k, _)| k.clone()).collect(),
-                Some(Value::Str(s)) => s.chars().map(|c| Node::str(&c.to_string())).collect(),
-                Some(_) => {
-                    ctx.raise("object is not iterable");
+                Some((Value::Seq(s), _)) => s.clone(),
+                Some((Value::Map(m), _)) => m.items.iter().map(|(k, _)| k.clone()).collect(),
+                Some((Value::Str(s), _)) => s.chars().map(|c| Node::str(&c.to_string())).collect(),
+                Some((_, t)) => {
+                    ctx.raise(format!("'{t}' object is not iterable"));
                     return vec![];
                 }
             };
@@ -495,12 +495,12 @@ impl Rule for GalaxyRule {
         ]
         .iter()
         .any(|p| p.is_file());
-        let tag_nodes: Vec<Node> = match data.get("tags").map(|t| &t.v) {
+        let tag_nodes: Vec<Node> = match data.get("tags").map(|t| (&t.v, t.py_type_name())) {
             None => vec![],
-            Some(Value::Seq(s)) => s.clone(),
-            Some(Value::Str(s)) => s.chars().map(|c| Node::str(&c.to_string())).collect(),
-            Some(_) => {
-                ctx.raise("object is not iterable");
+            Some((Value::Seq(s), _)) => s.clone(),
+            Some((Value::Str(s), _)) => s.chars().map(|c| Node::str(&c.to_string())).collect(),
+            Some((_, t)) => {
+                ctx.raise(format!("'{t}' object is not iterable"));
                 return vec![];
             }
         };
@@ -509,7 +509,7 @@ impl Rule for GalaxyRule {
             match t.as_str() {
                 Some(s) => tags.push(s.to_string()),
                 None => {
-                    ctx.raise("expected string or bytes-like object");
+                    ctx.raise(format!("expected string or bytes-like object, got '{}'", t.py_type_name()));
                     return vec![];
                 }
             }

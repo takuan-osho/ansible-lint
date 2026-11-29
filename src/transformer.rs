@@ -1075,7 +1075,7 @@ impl<'a> Transformer<'a> {
             .any(|t| t == "yaml[line-length]" || t == "yaml")
     }
 
-    pub fn run(&self, result: &mut LintResult) {
+    pub fn run(&self, result: &mut LintResult) -> Result<(), Fatal> {
         // matches per file, in the order of the examined files
         let mut files: Vec<Arc<Lintable>> = result.files.clone();
         let mut per_file: Vec<Vec<usize>> = vec![Vec::new(); files.len()];
@@ -1100,9 +1100,22 @@ impl<'a> Transformer<'a> {
             let mut file_is_yaml = file.base_kind == "text/yaml";
             let data = match file.content() {
                 Ok(c) => c.to_string(),
-                Err(_) => {
+                // a binary file or a directory
+                Err(e) if e.type_name == "unicodedecodeerror" || e.type_name == "isadirectoryerror" => {
                     file_is_yaml = false;
                     String::new()
+                }
+                // any other error ends the original with a traceback
+                Err(e) => {
+                    let name = match e.type_name.as_str() {
+                        "filenotfounderror" => "FileNotFoundError",
+                        "permissionerror" => "PermissionError",
+                        _ => "OSError",
+                    };
+                    return Err(Fatal::runtime(format!(
+                        "Traceback (most recent call last):\n{name}: {}",
+                        e.message
+                    )));
                 }
             };
             if file_is_yaml {
@@ -1158,6 +1171,7 @@ impl<'a> Transformer<'a> {
                 }
             }
         }
+        Ok(())
     }
 
     fn do_transforms(
@@ -1272,7 +1286,7 @@ pub fn fix(
         return Err(Fatal::exit(RC_INVALID_CONFIG));
     }
     if !options.skip_list.iter().any(|t| t == "yaml") {
-        Transformer::new(options, env.yamllint).run(result);
+        Transformer::new(options, env.yamllint).run(result)?;
     }
     let match_count = result.matches.len();
     let mut resolved: Vec<(String, String)> = Vec::new();

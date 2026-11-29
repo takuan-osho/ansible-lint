@@ -104,7 +104,7 @@ impl Rule for CheckRequiresAnsibleVersion {
             return results;
         };
         let Some(req) = requires.as_str() else {
-            ctx.raise("argument of type is not iterable");
+            ctx.raise(format!("argument of type '{}' is not iterable", requires.py_type_name()));
             return results;
         };
         let supported = ctx.options.supported_ansible();
@@ -237,7 +237,7 @@ impl Rule for MetaVideoLinksRule {
             Value::Map(m) => m.items.iter().map(|(k, _)| k.clone()).collect(),
             Value::Str(s) => s.chars().map(|c| Node::str(&c.to_string())).collect(),
             _ => {
-                ctx.raise("object is not iterable");
+                ctx.raise(format!("'{}' object is not iterable", video_links.py_type_name()));
                 return vec![];
             }
         };
@@ -266,7 +266,7 @@ impl Rule for MetaVideoLinksRule {
                 return vec![];
             };
             let Some(url) = url_node.as_str() else {
-                ctx.raise("expected string or bytes-like object");
+                ctx.raise(format!("expected string or bytes-like object, got '{}'", url_node.py_type_name()));
                 return vec![];
             };
             if !VIDEO.iter().any(|re| re.is_match(url)) {

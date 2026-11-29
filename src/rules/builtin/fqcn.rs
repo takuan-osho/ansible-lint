@@ -209,7 +209,7 @@ impl Rule for FQCNBuiltinsRule {
             Value::Str(s) => s.contains("collections"),
             Value::Seq(s) => s.iter().any(|n| n.as_str() == Some("collections")),
             _ => {
-                ctx.raise("argument of type is not iterable");
+                ctx.raise(format!("argument of type '{}' is not iterable", data.py_type_name()));
                 false
             }
         };

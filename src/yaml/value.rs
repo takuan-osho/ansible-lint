@@ -223,6 +223,21 @@ impl Node {
         }
     }
 
+    /// Name of the Python type of the value (for error messages).
+    pub fn py_type_name(&self) -> &'static str {
+        match &self.v {
+            Value::Null => "NoneType",
+            Value::Bool(_) => "bool",
+            Value::Int(_) => "int",
+            Value::Float(_) => "float",
+            Value::Str(_) => "str",
+            Value::Date(_) => "date",
+            Value::Vault(_) => "EncryptedString",
+            Value::Seq(_) => "list",
+            Value::Map(_) => "dict",
+        }
+    }
+
     /// Python `str(value)`.
     pub fn py_str(&self) -> String {
         match &self.v {
@@ -277,6 +292,34 @@ impl Node {
                 format!("{{{}}}", parts.join(", "))
             }
             _ => self.py_repr(),
+        }
+    }
+
+    /// Like `to_json`, but a string with the `!unsafe` tag becomes
+    /// `{"__ansible_unsafe": text}` (the convention of Ansible).
+    pub fn to_json_with_unsafe(&self) -> serde_json::Value {
+        use serde_json::Value as J;
+        match &self.v {
+            Value::Str(s) if self.unsafe_tag => {
+                let mut o = serde_json::Map::new();
+                o.insert("__ansible_unsafe".into(), J::String(s.clone()));
+                J::Object(o)
+            }
+            Value::Seq(items) => J::Array(items.iter().map(|n| n.to_json_with_unsafe()).collect()),
+            Value::Map(m) => {
+                let mut o = serde_json::Map::new();
+                for (k, v) in &m.items {
+                    let key = match &k.v {
+                        Value::Bool(true) => "true".to_string(),
+                        Value::Bool(false) => "false".to_string(),
+                        Value::Null => "null".to_string(),
+                        _ => k.py_str(),
+                    };
+                    o.insert(key, v.to_json_with_unsafe());
+                }
+                J::Object(o)
+            }
+            _ => self.to_json(),
         }
     }
 

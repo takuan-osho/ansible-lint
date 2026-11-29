@@ -202,14 +202,22 @@ pub trait Rule: Send + Sync {
     }
 }
 
-fn tags_contain_skip(tags: Option<&Node>) -> bool {
-    match tags.map(|t| &t.v) {
-        Some(Value::Str(s)) => s.contains("skip_ansible_lint"),
-        Some(Value::Seq(items)) => items
+/// `"skip_ansible_lint" in tags` of Python: a TypeError (the `Err`) when
+/// the value cannot be searched.
+fn tags_contain_skip(tags: Option<&Node>) -> Result<bool, String> {
+    let Some(t) = tags else { return Ok(false) };
+    match &t.v {
+        Value::Str(s) => Ok(s.contains("skip_ansible_lint")),
+        Value::Seq(items) => Ok(items
             .iter()
-            .any(|n| n.as_str() == Some("skip_ansible_lint")),
-        Some(Value::Map(m)) => m.contains_key("skip_ansible_lint"),
-        _ => false,
+            .any(|n| n.as_str() == Some("skip_ansible_lint"))),
+        Value::Map(m) => Ok(m.contains_key("skip_ansible_lint")),
+        Value::Null => Err("argument of type 'NoneType' is not iterable".into()),
+        Value::Bool(_) => Err("argument of type 'bool' is not iterable".into()),
+        Value::Int(_) => Err("argument of type '_AnsibleTaggedInt' is not iterable".into()),
+        Value::Float(_) => Err("argument of type '_AnsibleTaggedFloat' is not iterable".into()),
+        Value::Date(_) => Err("argument of type '_AnsibleTaggedDate' is not iterable".into()),
+        Value::Vault(_) => Ok(false),
     }
 }
 
@@ -249,9 +257,13 @@ pub fn default_matchtasks<R: Rule + ?Sized>(
     ctx: &Ctx,
 ) -> Vec<MatchError> {
     let mut matches = Vec::new();
-    if !rule.has_matchtask() {
+    // The internal rules are not `AnsibleLintRule`s: they do not walk the tasks.
+    if rule.unloadable() {
         return matches;
     }
+    // Rules without `matchtask` walk the tasks too: the original normalizes
+    // every task for them (this reports parser errors and the deprecations
+    // of ansible-core, even when only other rules are selected).
     if !["handlers", "tasks", "playbook"].contains(&file.kind.as_str())
         || file.base_kind != "text/yaml"
     {
@@ -273,11 +285,17 @@ pub fn default_matchtasks<R: Rule + ?Sized>(
             m.match_type = Some("task");
             return vec![m];
         }
-        if task.skip_tags().iter().any(|t| t == rule.id())
-            || task.get("action").is_none()
-            || tags_contain_skip(task.get("tags"))
-        {
+        if task.skip_tags().iter().any(|t| t == rule.id()) || task.get("action").is_none() {
             continue;
+        }
+        match tags_contain_skip(task.get("tags")) {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(e) => {
+                // the original ends the method with this exception
+                ctx.raise(e);
+                return vec![];
+            }
         }
         let task = task.clone();
         match rule.matchtask(&task, file, ctx) {
@@ -324,15 +342,12 @@ pub fn default_matchtasks<R: Rule + ?Sized>(
     matches
 }
 
-fn should_skip_play(play: &Node, rule_id: &str) -> bool {
-    let Some(m) = play.as_map() else { return true };
+fn should_skip_play(play: &Node, rule_id: &str) -> Result<bool, String> {
+    let Some(m) = play.as_map() else { return Ok(true) };
     if m.skipped_rules.iter().any(|r| r == rule_id) {
-        return true;
+        return Ok(true);
     }
-    match m.get("tags") {
-        Some(t) if t.truthy() => tags_contain_skip(Some(t)),
-        _ => false,
-    }
+    tags_contain_skip(m.get("tags"))
 }
 
 pub fn default_matchyaml<R: Rule + ?Sized>(
@@ -341,7 +356,7 @@ pub fn default_matchyaml<R: Rule + ?Sized>(
     ctx: &Ctx,
 ) -> Vec<MatchError> {
     let mut matches = Vec::new();
-    if file.base_kind != "text/yaml" {
+    if rule.unloadable() || file.base_kind != "text/yaml" {
         return matches;
     }
     let data = match file.data_state() {
@@ -368,7 +383,14 @@ pub fn default_matchyaml<R: Rule + ?Sized>(
     }
     match &data.v {
         Value::Map(_) => {
-            if !should_skip_play(&data, rule.id()) {
+            let skip = match should_skip_play(&data, rule.id()) {
+                Ok(b) => b,
+                Err(e) => {
+                    ctx.raise(e);
+                    return vec![];
+                }
+            };
+            if !skip {
                 let mut found = rule.matchplay(file, &data, ctx);
                 for m in found.iter_mut() {
                     if m.match_type.is_none() {
@@ -380,8 +402,13 @@ pub fn default_matchyaml<R: Rule + ?Sized>(
         }
         Value::Seq(items) => {
             for play in items {
-                if should_skip_play(play, rule.id()) {
-                    continue;
+                match should_skip_play(play, rule.id()) {
+                    Ok(true) => continue,
+                    Ok(false) => {}
+                    Err(e) => {
+                        ctx.raise(e);
+                        return vec![];
+                    }
                 }
                 let mut found = rule.matchplay(file, play, ctx);
                 for m in found.iter_mut() {

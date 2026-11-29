@@ -184,7 +184,7 @@ impl Rule for NameRule {
                     return vec![];
                 }
                 _ => {
-                    ctx.raise("object is not iterable");
+                    ctx.raise(format!("'{}' object is not iterable", tasks.py_type_name()));
                     return vec![];
                 }
             }

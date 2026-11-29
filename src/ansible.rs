@@ -582,10 +582,33 @@ impl CliBackend {
         update_env(&mut self.environ, varname, value);
     }
 
+    /// `_update_path_env` of ansible-lint: prepend the paths, without log.
+    pub fn prepend_env_paths(&mut self, varname: &str, paths: &[String]) {
+        if paths.is_empty() {
+            return;
+        }
+        let current = self.environ.get(varname).cloned().unwrap_or_default();
+        let mut merged: Vec<String> = Vec::new();
+        for v in paths
+            .iter()
+            .cloned()
+            .chain(current.split(':').filter(|s| !s.is_empty()).map(String::from))
+        {
+            if !merged.contains(&v) {
+                merged.push(v);
+            }
+        }
+        self.environ.insert(varname.to_string(), merged.join(":"));
+    }
+
     /// Configure the Ansible search paths (ansible-compat
     /// `_prepare_ansible_paths`).
     pub fn prepare_ansible_paths(&mut self) {
-        let defaults = AnsibleConfig::load(&self.environ);
+        // ansible-compat compares with the configuration it loaded when the
+        // runtime was created, not with the environment as it is now (the
+        // linter has added the mock paths to the environment since then).
+        let defaults = self.config.clone();
+        let loaded = AnsibleConfig::load(&self.environ);
         let mut library_paths = self.config.default_module_path.clone();
         let mut roles_path = self.config.default_roles_path.clone();
         let mut collections_path = self.config.collections_paths.clone();
@@ -624,7 +647,7 @@ impl CliBackend {
         if library_paths != defaults.default_module_path {
             update_env(&mut self.environ, "ANSIBLE_LIBRARY", &library_paths);
         }
-        if collections_path != defaults.collections_paths {
+        if collections_path != loaded.collections_paths {
             update_env(&mut self.environ, "ANSIBLE_COLLECTIONS_PATH", &collections_path);
         }
         if roles_path != defaults.default_roles_path {

@@ -269,7 +269,7 @@ impl Rule for OnlyBuiltinsRule {
 
 // ---- empty-string-compare / literal-compare ----
 
-fn when_matches(task: &Task, re: &Regex) -> bool {
+fn when_matches(task: &Task, re: &Regex) -> Result<bool, String> {
     for (k, v, _, _) in nested_items_path(&task.normalized, &[]) {
         if k != PathKey::Key("when".into()) {
             continue;
@@ -277,7 +277,7 @@ fn when_matches(task: &Task, re: &Regex) -> bool {
         match &v.v {
             Value::Str(s) => {
                 if re.is_match(s) {
-                    return true;
+                    return Ok(true);
                 }
             }
             Value::Bool(_) => {}
@@ -285,7 +285,7 @@ fn when_matches(task: &Task, re: &Regex) -> bool {
                 for item in items {
                     if let Some(s) = item.as_str() {
                         if re.is_match(s) {
-                            return true;
+                            return Ok(true);
                         }
                     }
                 }
@@ -293,14 +293,18 @@ fn when_matches(task: &Task, re: &Regex) -> bool {
             Value::Map(m) => {
                 for (key, _) in m.iter() {
                     if re.is_match(key) {
-                        return true;
+                        return Ok(true);
                     }
                 }
             }
+            Value::Null => return Err("'NoneType' object is not iterable".into()),
+            Value::Int(_) => return Err("'_AnsibleTaggedInt' object is not iterable".into()),
+            Value::Float(_) => return Err("'_AnsibleTaggedFloat' object is not iterable".into()),
+            Value::Date(_) => return Err("'_AnsibleTaggedDate' object is not iterable".into()),
             _ => {}
         }
     }
-    false
+    Ok(false)
 }
 
 pub struct ComparisonToEmptyStringRule;
@@ -317,12 +321,15 @@ impl Rule for ComparisonToEmptyStringRule {
     fn has_matchtask(&self) -> bool {
         true
     }
-    fn matchtask(&self, task: &Arc<Task>, _file: &Arc<Lintable>, _ctx: &Ctx) -> TaskMatch {
+    fn matchtask(&self, task: &Arc<Task>, _file: &Arc<Lintable>, ctx: &Ctx) -> TaskMatch {
         static RE: Lazy<Regex> = Lazy::new(|| Regex::new(r#"[=!]= ?("{2}|'{2})"#).unwrap());
-        if when_matches(task, &RE) {
-            TaskMatch::True
-        } else {
-            TaskMatch::None
+        match when_matches(task, &RE) {
+            Ok(true) => TaskMatch::True,
+            Ok(false) => TaskMatch::None,
+            Err(e) => {
+                ctx.raise(e);
+                TaskMatch::None
+            }
         }
     }
 }
@@ -341,13 +348,16 @@ impl Rule for ComparisonToLiteralBoolRule {
     fn has_matchtask(&self) -> bool {
         true
     }
-    fn matchtask(&self, task: &Arc<Task>, _file: &Arc<Lintable>, _ctx: &Ctx) -> TaskMatch {
+    fn matchtask(&self, task: &Arc<Task>, _file: &Arc<Lintable>, ctx: &Ctx) -> TaskMatch {
         static RE: Lazy<Regex> =
             Lazy::new(|| Regex::new(r"[=!]= ?(True|true|False|false)").unwrap());
-        if when_matches(task, &RE) {
-            TaskMatch::True
-        } else {
-            TaskMatch::None
+        match when_matches(task, &RE) {
+            Ok(true) => TaskMatch::True,
+            Ok(false) => TaskMatch::None,
+            Err(e) => {
+                ctx.raise(e);
+                TaskMatch::None
+            }
         }
     }
 }
@@ -442,7 +452,7 @@ impl Rule for ShellWithoutPipefail {
                     }
                 }
                 None => {
-                    ctx.raise("argument of type is not iterable");
+                    ctx.raise(format!("argument of type '{}' is not iterable", exe.py_type_name()));
                     return TaskMatch::None;
                 }
             }

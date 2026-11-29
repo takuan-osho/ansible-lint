@@ -126,25 +126,34 @@ fn ansible_version_supported(version: &str) -> bool {
 }
 
 fn display_markdown(md: &str) {
-    for tool in ["mdcat", "rich-cli", "glow", "mdless"] {
-        if pyutil::which(tool).is_some() {
-            use std::io::Write;
-            if let Ok(mut child) = std::process::Command::new(tool)
-                .stdin(std::process::Stdio::piped())
-                .spawn()
-            {
-                if let Some(mut stdin) = child.stdin.take() {
-                    let _ = stdin.write_all(md.as_bytes());
-                }
-                let _ = child.wait();
-                return;
-            }
+    const RENDERERS: [(&str, &[&str]); 4] = [
+        ("mdcat", &[]),
+        ("rich-cli", &["--markdown"]),
+        ("glow", &[]),
+        ("mdless", &["--autolink", "--no-pager"]),
+    ];
+    let found = RENDERERS.iter().find(|(tool, _)| pyutil::which(tool).is_some());
+    let Some((tool, args)) = found else {
+        let names: Vec<&str> = RENDERERS.iter().map(|(t, _)| *t).collect();
+        ansible_lint::log_warning!(
+            "No know markdown renderer found ({}), output as plain text.",
+            names.join(", ")
+        );
+        println!("{md}");
+        return;
+    };
+    ansible_lint::log_info!("Using markdown renderer: {tool}");
+    use std::io::Write;
+    if let Ok(mut child) = std::process::Command::new(tool)
+        .args(*args)
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+    {
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(md.as_bytes());
         }
+        let _ = child.wait();
     }
-    eprintln!(
-        "WARNING: Unable to find any of the following tools to display markdown: mdcat, rich-cli, glow, mdless. Displaying raw markdown."
-    );
-    println!("{md}");
 }
 
 fn run(argv: Vec<String>) -> Result<i32, Fatal> {
@@ -222,6 +231,12 @@ fn run(argv: Vec<String>) -> Result<i32, Fatal> {
     options.skip_list = sanitize_list_options(&options.skip_list);
     options.warn_list = sanitize_list_options(&options.warn_list);
 
+    // the original lists the profiles before it creates the application
+    if options.list_profiles {
+        display_markdown(&app::profiles_as_md());
+        return Ok(0);
+    }
+
     match backend.version() {
         Ok(v) => {
             if !ansible_version_supported(&v) {
@@ -259,20 +274,22 @@ fn run(argv: Vec<String>) -> Result<i32, Fatal> {
                     backend.config_mut().collections_paths.push(p);
                 }
             }
+            // Like the original: the configuration of the runtime is not
+            // changed, only the environment of the child processes.
             if ansible_lint::mockings::has_plain_module_mocks(&options) {
                 let p = pyutil::path_str(&mock_root.join("modules"));
-                if !backend.config().default_module_path.contains(&p) {
-                    backend.config_mut().default_module_path.push(p);
-                    let paths = backend.config().default_module_path.clone();
-                    backend.set_env("ANSIBLE_LIBRARY", &paths.join(":"));
+                let mut paths = backend.config().default_module_path.clone();
+                if !paths.contains(&p) {
+                    paths.push(p);
+                    backend.prepend_env_paths("ANSIBLE_LIBRARY", &paths);
                 }
             }
             if ansible_lint::mockings::has_plain_role_mocks(&options) {
                 let p = pyutil::path_str(&mock_root.join("roles"));
-                if !backend.config().default_roles_path.contains(&p) {
-                    backend.config_mut().default_roles_path.insert(0, p);
-                    let paths = backend.config().default_roles_path.clone();
-                    backend.set_env("ANSIBLE_ROLES_PATH", &paths.join(":"));
+                let mut paths = backend.config().default_roles_path.clone();
+                if !paths.contains(&p) {
+                    paths.insert(0, p);
+                    backend.prepend_env_paths("ANSIBLE_ROLES_PATH", &paths);
                 }
             }
         }
@@ -293,10 +310,6 @@ fn run(argv: Vec<String>) -> Result<i32, Fatal> {
         if let Err(e) = backend.prepare_environment(options.offline, options.verbosity) {
             return Err(Fatal::runtime(e));
         }
-    }
-    if options.list_profiles {
-        display_markdown(&app::profiles_as_md());
-        return Ok(0);
     }
     for dir in &options.rulesdirs {
         if dir != "<builtin>" && Path::new(dir).is_dir() {

@@ -199,14 +199,15 @@ def _trusted():
 
 def _trust(value):
     trusted = _trusted()
-    if isinstance(value, dict) and set(value) == {"__ansible_unsafe__"}:
-        # `!unsafe` text is never templated: keep it untrusted
-        return value["__ansible_unsafe__"]
     if trusted is None:
         return value
     if isinstance(value, str):
         return trusted().tag(value)
     if isinstance(value, dict):
+        if len(value) == 1 and "__ansible_unsafe" in value:
+            # a value tagged with !unsafe in the YAML is not trusted as a
+            # template
+            return value["__ansible_unsafe"]
         return {k: _trust(v) for k, v in value.items()}
     if isinstance(value, list):
         return [_trust(v) for v in value]

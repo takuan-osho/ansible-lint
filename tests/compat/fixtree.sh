@@ -4,13 +4,14 @@
 # a fresh copy of the repository (TOOLS/repo); output, exit code, log lines
 # and the resulting file trees are compared.
 # Needs: TOOLS (with venv/ and repo/), RS_ROOT, OUT_DIR, WORK_DIR.
+HERE=$(cd "$(dirname "$0")" && pwd)
+. "$HERE/lib.sh"
 T=${TOOLS:?}
-NEW=${RS_ROOT:?}/target/release/ansible-lint
+NEW=${NEW:-${RS_ROOT:?}/target/release/ansible-lint}
 W=${WORK_DIR:?}/ft
 O=${OUT_DIR:?}/ft
 export PATH=$T/venv/bin:$PATH NO_COLOR=1
 mkdir -p "$O" "$W"
-filt() { grep -v "DeprecationWarning\|display.py\|_constructor.py\|display.warning\|tracemalloc\|PATH altered" "$1" | grep -v '^[[:space:]]*$'; }
 n=0; bad=0
 while IFS= read -r line; do
   [ -z "$line" ] && continue
@@ -22,7 +23,8 @@ while IFS= read -r line; do
   (cd "$W" && eval "$NEW $line" > "$O/$n.new.out" 2> "$O/$n.new.err"); nrc=$?
   st=""
   diff -rq "${W}_old" "$W" > "$O/$n.tree" 2>&1 || st="$st TREE"
-  cmp -s "$O/$n.old.out" "$O/$n.new.out" || st="$st STDOUT"
+  norm "$O/$n.old.out" > "$O/$n.old.nout"; norm "$O/$n.new.out" > "$O/$n.new.nout"
+  cmp -s "$O/$n.old.nout" "$O/$n.new.nout" || st="$st STDOUT"
   [ "$orc" = "$nrc" ] || st="$st RC($orc/$nrc)"
   filt "$O/$n.old.err" > "$O/$n.old.log"
   filt "$O/$n.new.err" > "$O/$n.new.log"

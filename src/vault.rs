@@ -308,10 +308,7 @@ pub fn read_to_string(path: &Path) -> Result<String, String> {
             return Ok(String::from_utf8_lossy(&plain).into_owned());
         }
     }
-    Err(format!(
-        "Decryption failed (no vault secrets were found that could decrypt) on {}",
-        path.display()
-    ))
+    Err("Decryption failed (no vault secrets were found that could decrypt).".to_string())
 }
 
 /// Load a YAML file that is a vault. `Ok(None)` if the file is not a

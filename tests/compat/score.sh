@@ -23,26 +23,25 @@ RS_ROOT=${RS_ROOT:-$(cd "$HERE/../.." && pwd)}
 : "${TOOLS:?set TOOLS}" "${ORIG:?set ORIG}" "${OUT_DIR:?set OUT_DIR}" "${WORK_DIR:?set WORK_DIR}"
 CASES=${CASES:-$TOOLS/w}
 PLAYBOOKS=${PLAYBOOKS:-}
-NEW=$RS_ROOT/target/release/ansible-lint
-export PATH=$TOOLS/venv/bin:$PATH NO_COLOR=1 RS_ROOT OUT_DIR WORK_DIR
+NEW=${NEW:-$RS_ROOT/target/release/ansible-lint}
+export PATH=$TOOLS/venv/bin:$PATH NO_COLOR=1 RS_ROOT OUT_DIR WORK_DIR NEW
 mkdir -p "$OUT_DIR" "$WORK_DIR"
 # A private home: with --offline both tools keep the mock files and caches
 # below ~/.ansible. In a shared home, runs of other workers delete them.
-HOME=$WORK_DIR/home; export HOME
+HOME=$WORK_DIR/home${1:-all}; export HOME
 mkdir -p "$HOME"
 # Private copy of the original repository: other runs in the shared checkout
 # create and delete mock files and make the results flaky.
-ORIGCOPY=$WORK_DIR/orig
+ORIGCOPY=$WORK_DIR/orig_${1:-all}
 prep_orig() {
   rsync -a --delete --exclude=.cache "$TOOLS/repo/" "$ORIGCOPY/"
 }
+. "$HERE/lib.sh"
 PART=${1:-all}
-RESULT=$OUT_DIR/score.txt
-: > "$RESULT"
+RESULT=$OUT_DIR/score_$PART.txt
+[ "$PART" = total ] || : > "$RESULT"
 
-filter_err() {
-  grep -v "DeprecationWarning\|display.py\|_constructor.py\|display.warning\|tracemalloc\|PATH altered" "$1" | grep -v '^[[:space:]]*$'
-}
+filter_err() { filt "$1"; }
 
 # unit_run NAME DIR ARGS...: runs old and new in DIR, appends the unit counts
 unit_run() {
@@ -74,23 +73,23 @@ part1() {
   set -- $r; report 1 "$1" "$2"
 }
 
-prep_pbcopy() { # fresh copy of the playbooks in $WORK_DIR/pbcopy
-  rm -rf "$WORK_DIR/pbcopy"; mkdir -p "$WORK_DIR/pbcopy"
+prep_pbcopy() { # fresh copy of the playbooks in $WORK_DIR/pbcopy_$PART
+  rm -rf "$WORK_DIR/pbcopy_$PART"; mkdir -p "$WORK_DIR/pbcopy_$PART"
   rsync -a --exclude=ansible.cfg --exclude='*hosts*' --exclude='inventory*' \
     $PLAYBOOK_EXCLUDES \
-    "$PLAYBOOKS/" "$WORK_DIR/pbcopy/"
-  printf '[all]\nlocalhost ansible_connection=local\n' > "$WORK_DIR/inventory.ini"
-  export ANSIBLE_INVENTORY=$WORK_DIR/inventory.ini
+    "$PLAYBOOKS/" "$WORK_DIR/pbcopy_$PART/"
+  printf '[all]\nlocalhost ansible_connection=local\n' > "$WORK_DIR/inventory_$PART.ini"
+  export ANSIBLE_INVENTORY=$WORK_DIR/inventory_$PART.ini
 }
 
 part2() {
   [ -n "$PLAYBOOKS" ] || { echo "part 2: skipped (PLAYBOOKS not set)"; return; }
   prep_pbcopy
   : > "$OUT_DIR/p2.units"
-  unit_run pbcopy_all "$WORK_DIR/pbcopy" --offline -f pep8 . >> "$OUT_DIR/p2.units"
-  for f in $(cd "$WORK_DIR/pbcopy" && ls | grep -E '\.ya?ml$'); do
+  unit_run pbcopy_all "$WORK_DIR/pbcopy_$PART" --offline -f pep8 . >> "$OUT_DIR/p2.units"
+  for f in $(cd "$WORK_DIR/pbcopy_$PART" && ls | grep -E '\.ya?ml$'); do
     prep_pbcopy
-    unit_run "pbcopy_$f" "$WORK_DIR/pbcopy" --offline -f pep8 "$f" >> "$OUT_DIR/p2.units"
+    unit_run "pbcopy_$f" "$WORK_DIR/pbcopy_$PART" --offline -f pep8 "$f" >> "$OUT_DIR/p2.units"
   done
   r=$(sum_units < "$OUT_DIR/p2.units"); set -- $r; report 2 "$1" "$2"
 }
@@ -99,12 +98,12 @@ part2() {
 fix_case() { # n args...
   n=$1; shift
   o=$OUT_DIR/pfix; mkdir -p "$o"
-  prep_pbcopy; cp -R "$WORK_DIR/pbcopy" "$WORK_DIR/pbcopy_old"
-  (cd "$WORK_DIR/pbcopy_old" && ansible-lint "$@" > "$o/$n.old.out" 2> "$o/$n.old.err"; echo "rc=$?" >> "$o/$n.old.out")
+  prep_pbcopy; cp -R "$WORK_DIR/pbcopy_$PART" "$WORK_DIR/pbcopy_${PART}_old"
+  (cd "$WORK_DIR/pbcopy_${PART}_old" && ansible-lint "$@" > "$o/$n.old.out" 2> "$o/$n.old.err"; echo "rc=$?" >> "$o/$n.old.out")
   prep_pbcopy
-  (cd "$WORK_DIR/pbcopy" && "$NEW" "$@" > "$o/$n.new.out" 2> "$o/$n.new.err"; echo "rc=$?" >> "$o/$n.new.out")
+  (cd "$WORK_DIR/pbcopy_$PART" && "$NEW" "$@" > "$o/$n.new.out" 2> "$o/$n.new.err"; echo "rc=$?" >> "$o/$n.new.out")
   st=""
-  diff -rq -x .cache "$WORK_DIR/pbcopy_old" "$WORK_DIR/pbcopy" > "$o/$n.tree" 2>&1 || st="$st TREE"
+  diff -rq -x .cache "$WORK_DIR/pbcopy_${PART}_old" "$WORK_DIR/pbcopy_$PART" > "$o/$n.tree" 2>&1 || st="$st TREE"
   cmp -s "$o/$n.old.out" "$o/$n.new.out" || st="$st STDOUT"
   filter_err "$o/$n.old.err" | grep '^ERROR\|^WARNING' | sort > "$o/$n.old.log"
   filter_err "$o/$n.new.err" | grep '^ERROR\|^WARNING' | sort > "$o/$n.new.log"
@@ -123,7 +122,7 @@ part3() {
   if [ -n "$PLAYBOOKS" ]; then
     : > "$OUT_DIR/p3.pfix.txt"
     prep_pbcopy
-    for f in $(cd "$WORK_DIR/pbcopy" && ls | grep -E '\.ya?ml$'); do
+    for f in $(cd "$WORK_DIR/pbcopy_$PART" && ls | grep -E '\.ya?ml$'); do
       tn=$((tn+1))
       fix_case "$f" --offline -f pep8 --fix "$f" >> "$OUT_DIR/p3.pfix.txt" || td=$((td+1))
     done
@@ -138,7 +137,9 @@ part4() {
   prep_orig
   c=0; tot=0
   : > "$OUT_DIR/p4.txt"
-  for cf in "$CASES/cases1.txt" "$HERE/cli_cases.txt"; do
+  # the sarif case of cases1.txt writes a file: keep it in OUT_DIR
+  sed "s|[^ ]*/out/cli/x.sarif|$OUT_DIR/x.sarif|" "$CASES/cases1.txt" > "$OUT_DIR/cases1.txt"
+  for cf in "$OUT_DIR/cases1.txt" "$HERE/cli_cases.txt"; do
     [ -f "$cf" ] || continue
     sh "$HERE/clicmp.sh" "$cf" "$ORIGCOPY" 2>&1 | tee -a "$OUT_DIR/p4.txt" | grep '^DIFF'
   done
@@ -147,8 +148,12 @@ part4() {
   report 4 $((c-d)) "$c"
 }
 
+total() {
+  cat "$OUT_DIR"/score_[1234].txt | awk '/^part/ {s+=$3; t+=$5} END {printf "TOTAL: %d / %d = %.3f %%\n", s, t, 100*s/t}'
+}
+
 case $PART in
   1) part1;; 2) part2;; 3) part3;; 4) part4;;
-  all) part1; part2; part3; part4
-    awk '/^part/ {s+=$3; t+=$5} END {printf "TOTAL: %d / %d = %.3f %%\n", s, t, 100*s/t}' "$RESULT" | tee -a "$RESULT";;
+  total) total;;
+  all) part1; part2; part3; part4; cat "$OUT_DIR"/score_[1234].txt; total;;
 esac

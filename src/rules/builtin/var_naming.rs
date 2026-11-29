@@ -179,13 +179,13 @@ impl VariableNamingRule {
 
     /// Keys of a "vars"-like value, as nodes.
     fn keys_of(value: Option<&Node>, ctx: &Ctx) -> Option<Vec<Node>> {
-        match value.map(|v| &v.v) {
+        match value.map(|v| (&v.v, v.py_type_name())) {
             None => Some(vec![]),
-            Some(Value::Map(m)) => Some(m.items.iter().map(|(k, _)| k.clone()).collect()),
-            Some(Value::Seq(s)) => Some(s.clone()),
-            Some(Value::Str(s)) => Some(s.chars().map(|c| Node::str(&c.to_string())).collect()),
-            Some(_) => {
-                ctx.raise("object is not iterable");
+            Some((Value::Map(m), _)) => Some(m.items.iter().map(|(k, _)| k.clone()).collect()),
+            Some((Value::Seq(s), _)) => Some(s.clone()),
+            Some((Value::Str(s), _)) => Some(s.chars().map(|c| Node::str(&c.to_string())).collect()),
+            Some((_, t)) => {
+                ctx.raise(format!("'{t}' object is not iterable"));
                 None
             }
         }
@@ -249,13 +249,13 @@ impl Rule for VariableNamingRule {
                 raw.push(m);
             }
         }
-        let roles: Vec<Node> = match data.get("roles").map(|r| &r.v) {
+        let roles: Vec<Node> = match data.get("roles").map(|r| (&r.v, r.py_type_name())) {
             None => vec![],
-            Some(Value::Seq(s)) => s.clone(),
-            Some(Value::Str(_)) => vec![],
-            Some(Value::Map(m)) => m.items.iter().map(|(k, _)| k.clone()).collect(),
-            Some(_) => {
-                ctx.raise("object is not iterable");
+            Some((Value::Seq(s), _)) => s.clone(),
+            Some((Value::Str(_), _)) => vec![],
+            Some((Value::Map(m), _)) => m.items.iter().map(|(k, _)| k.clone()).collect(),
+            Some((_, t)) => {
+                ctx.raise(format!("'{t}' object is not iterable"));
                 return vec![];
             }
         };
@@ -269,7 +269,10 @@ impl Rule for VariableNamingRule {
             };
             let role_fqcn = rm.get("role").or_else(|| rm.get("name"));
             let Some(fq) = role_fqcn.and_then(|r| r.as_str()) else {
-                ctx.raise("argument of type is not iterable");
+                ctx.raise(format!(
+                    "argument of type '{}' is not iterable",
+                    role_fqcn.map(|r| r.py_type_name()).unwrap_or("NoneType")
+                ));
                 return vec![];
             };
             let prefix = parse_prefix(fq);
@@ -314,7 +317,7 @@ impl Rule for VariableNamingRule {
                 Some(n) => match n.as_str() {
                     Some(s) => task_prefix = parse_prefix(s),
                     None => {
-                        ctx.raise("argument of type is not iterable");
+                        ctx.raise(format!("argument of type '{}' is not iterable", n.py_type_name()));
                         return TaskMatch::None;
                     }
                 },

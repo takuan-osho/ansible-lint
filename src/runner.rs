@@ -335,7 +335,9 @@ impl<'a> Runner<'a> {
         let mut detail = String::new();
         let mut sub_tag = String::new();
         let mut message = None;
+        // only scanner and parser errors of the cause give `load-failure[yaml]`
         if let (Some(y), true) = (&exc.yaml, exc.yaml_is_cause) {
+            if y.kind == "scanner" || y.kind == "parser" {
             sub_tag = "yaml".into();
             if !exc.arg0.is_empty() {
                 message = Some(exc.arg0.clone());
@@ -343,6 +345,7 @@ impl<'a> Runner<'a> {
             detail = y.problem.clone();
             line = y.problem_mark.line + 1;
             column = Some(y.problem_mark.column + 1);
+            }
         }
         let cause_str = match (&exc.yaml, exc.yaml_is_cause) {
             (Some(y), true) => crate::yaml::scanner::marked_error_str(y),
@@ -758,6 +761,10 @@ impl<'a> Runner<'a> {
             return Ok(self.plugin_children(lintable));
         } else if !["playbook", "tasks"].contains(&lintable.kind.as_str()) {
             return Ok(vec![]);
+        } else if lintable.is_dir() {
+            // the original reads the file again here, and a directory
+            // cannot be read
+            return Err(fail(None));
         } else {
             match lintable.data_state() {
                 DataState::Loaded(Some(d)) => d,
