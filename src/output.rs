@@ -246,6 +246,8 @@ pub enum Rec {
     Log(i32, String),
     /// A deprecation block of ansible-core (`key` is used to de-duplicate).
     Deprecation(String),
+    /// A Python warning: the original logs these at the end of the run.
+    Deferred(String),
 }
 
 thread_local! {
@@ -268,7 +270,49 @@ pub fn replay(recs: Vec<Rec>) {
         match r {
             Rec::Log(level, msg) => log_now(level, &msg),
             Rec::Deprecation(text) => emit_deprecation(&text),
+            Rec::Deferred(msg) => DEFERRED.lock().unwrap().push(msg),
         }
+    }
+}
+
+static DEFERRED: Lazy<Mutex<Vec<String>>> = Lazy::new(|| Mutex::new(Vec::new()));
+
+/// Log the Python warnings collected during the run (`Runner.run` of the
+/// original does this after all the files).
+pub fn flush_deferred() {
+    let msgs = std::mem::take(&mut *DEFERRED.lock().unwrap());
+    for m in msgs {
+        log(WARNING, &m);
+    }
+}
+
+/// A Python warning of the helper process: kept until the end of the run.
+pub fn defer_warning(msg: &str) {
+    let captured = CAPTURE.with(|c| {
+        if let Some(v) = c.borrow_mut().as_mut() {
+            v.push(Rec::Deferred(msg.to_string()));
+            true
+        } else {
+            false
+        }
+    });
+    if !captured {
+        DEFERRED.lock().unwrap().push(msg.to_string());
+    }
+}
+
+/// A deprecation block that ansible-core prints (already formatted).
+pub fn deprecation_block(text: &str) {
+    let captured = CAPTURE.with(|c| {
+        if let Some(v) = c.borrow_mut().as_mut() {
+            v.push(Rec::Deprecation(text.to_string()));
+            true
+        } else {
+            false
+        }
+    });
+    if !captured {
+        emit_deprecation(text);
     }
 }
 

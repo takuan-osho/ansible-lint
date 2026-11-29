@@ -47,6 +47,8 @@ filter_err() { filt "$1"; }
 unit_run() {
   name=$1; dir=$2; shift 2
   o=$OUT_DIR/units; mkdir -p "$o"
+  # no .pyc: a cached module would hide its SyntaxWarning from the second tool
+  export PYTHONDONTWRITEBYTECODE=1
   (cd "$dir" && ansible-lint "$@" > "$o/$name.old.out" 2> "$o/$name.old.err"; echo "rc=$?" >> "$o/$name.old.out")
   (cd "$dir" && "$NEW" "$@" > "$o/$name.new.out" 2> "$o/$name.new.err"; echo "rc=$?" >> "$o/$name.new.out")
   filter_err "$o/$name.old.err" > "$o/$name.old.log"

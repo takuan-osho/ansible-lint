@@ -112,7 +112,6 @@ impl Handle {
             cmd.env_clear();
             cmd.envs(environ);
             cmd.env("PYTHONWARNINGS", "ignore");
-            cmd.env("ANSIBLE_DEPRECATION_WARNINGS", "False");
             cmd.stdin(Stdio::piped());
             cmd.stdout(Stdio::piped());
             cmd.stderr(if crate::output::log_enabled(crate::output::DEBUG) {
@@ -150,6 +149,15 @@ impl Handle {
             }
         }
         let v = roundtrip(st.process.as_mut().unwrap(), req)?;
+        if let Some(notes) = v.get("notes").and_then(|n| n.as_array()) {
+            for n in notes {
+                let (kind, text) = (n[0].as_str().unwrap_or(""), n[1].as_str().unwrap_or(""));
+                match kind {
+                    "deprecation" => crate::output::deprecation_block(text),
+                    _ => crate::output::defer_warning(text),
+                }
+            }
+        }
         if let Some(e) = v.get("error").and_then(|e| e.as_str()) {
             return Err(e.to_string());
         }

@@ -407,6 +407,7 @@ impl<'a> Runner<'a> {
                 ));
             }
         }
+        crate::output::flush_deferred();
         matches.sort_by(crate::errors::compare);
         matches
     }

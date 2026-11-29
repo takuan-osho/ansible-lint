@@ -14,12 +14,42 @@ import re
 import shutil
 import sys
 import tempfile
+import warnings
 from unittest import mock
 
 PROTO = os.fdopen(os.dup(1), "w", encoding="utf-8")
 os.dup2(2, 1)  # anything printed by Ansible goes to stderr
 
-STATE = {"initialized": False, "async_dir": None}
+STATE = {"initialized": False, "async_dir": None, "hooked": False, "capture": False}
+
+# What the original prints while it imports the source of a module (deprecation
+# blocks of ansible-core and Python warnings). It is sent with every reply:
+# ("deprecation", text) and ("warning", text).
+NOTES = []
+
+
+def _hook_deprecations():
+    """Keep the deprecation blocks that ansible-core would print."""
+    if STATE["hooked"]:
+        return
+    STATE["hooked"] = True
+    from ansible.utils import display as display_mod
+
+    def _deprecated(self, warning):
+        if not STATE["capture"] or not display_mod._deprecation_warnings_enabled():
+            return
+        msg = display_mod._display_utils.format_message(
+            warning,
+            display_mod._traceback.is_traceback_enabled(
+                display_mod._traceback.TracebackEvent.DEPRECATED
+            ),
+        )
+        text = f"[DEPRECATION WARNING]: {msg}"
+        if not text.endswith("\n"):
+            text += "\n"  # `Display.display` ends the line
+        NOTES.append(("deprecation", text))
+
+    display_mod.Display._deprecated = _deprecated
 
 
 def init(req):
@@ -82,7 +112,18 @@ class ValidationPassedError(Exception):
     pass
 
 
-def validate_args(req):
+def _keep_warnings(caught):
+    for w in caught:
+        if w.category is DeprecationWarning:
+            continue
+        if w.category.__name__ == "AnsibleWarning":
+            continue  # names the Python installation, not copied
+        NOTES.append(
+            ("warning", f"{w.filename}:{w.lineno or 1} {w.category.__name__} {w.message}")
+        )
+
+
+def _validate_args(req):
     import ansible.module_utils.basic as mock_ansible_module
     from ansible.module_utils import basic
 
@@ -132,6 +173,22 @@ def validate_args(req):
             return {"result": "done", "failed_msg": failed_msg}
         except ValidationPassedError:
             return {"result": "passed"}
+
+
+def validate_args(req):
+    # The original runs `Runner.run` inside `catch_warnings(record=True)` with
+    # the filter "always" and logs the records at the end of the run.
+    _hook_deprecations()
+    STATE["capture"] = True
+    try:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            try:
+                return _validate_args(req)
+            finally:
+                _keep_warnings(caught)
+    finally:
+        STATE["capture"] = False
 
 
 JINJA = {"env": None, "mocked": [], "core_2_19": None}
@@ -420,6 +477,9 @@ def main():
                 "str": str(exc),
                 "type": type(exc).__name__,
             }
+        if NOTES:
+            res["notes"] = [list(n) for n in NOTES]
+            del NOTES[:]
         PROTO.write(json.dumps(res) + "\n")
         PROTO.flush()
     if STATE["async_dir"]:
