@@ -412,19 +412,29 @@ impl<'a> Runner<'a> {
         let mut matches: Vec<MatchError> = Vec::new();
 
         // Load every file once, in parallel.
-        self.lintables.par_iter().for_each(|l| {
-            if !l.is_dir() {
-                let _ = l.data_state();
-            }
-        });
+        // The log lines of every file are kept and printed below in file
+        // order, like the original (which loads the files one by one).
+        let mut load_logs: Vec<Vec<crate::output::Rec>> = self
+            .lintables
+            .par_iter()
+            .map(|l| {
+                crate::output::capture(|| {
+                    if !l.is_dir() {
+                        let _ = l.data_state();
+                    }
+                })
+                .1
+            })
+            .collect();
 
         // remove excluded files and report load failures
-        for lintable in self.lintables.clone() {
+        for (idx, lintable) in self.lintables.clone().into_iter().enumerate() {
             if self.is_excluded(&lintable) {
                 crate::log_debug!("Excluded {}", lintable.repr());
                 self.remove(&lintable);
                 continue;
             }
+            crate::output::replay(std::mem::take(&mut load_logs[idx]));
             let failed = matches!(lintable.data_state(), DataState::LoadFailed)
                 && lintable.exc.lock().unwrap().is_some();
             if failed {
@@ -460,11 +470,12 @@ impl<'a> Runner<'a> {
                 .cloned()
                 .collect();
             self.env.ansible.prepare_syntax_checks(files.len());
-            let results: Vec<Vec<MatchError>> = files
+            let results: Vec<(Vec<MatchError>, Vec<crate::output::Rec>)> = files
                 .par_iter()
-                .map(|l| self.syntax_check_matches(l))
+                .map(|l| crate::output::capture(|| self.syntax_check_matches(l)))
                 .collect();
-            for r in results {
+            for (r, logs) in results {
+                crate::output::replay(logs);
                 matches.extend(r);
             }
             matches = self.filter_excluded_matches(matches);
@@ -498,18 +509,21 @@ impl<'a> Runner<'a> {
             })
             .cloned()
             .collect();
-        let rule_matches: Vec<Vec<MatchError>> = todo
+        let rule_matches: Vec<(Vec<MatchError>, Vec<crate::output::Rec>)> = todo
             .par_iter()
             .map(|file| {
-                crate::log_debug!(
-                    "Examining {} of type {}",
-                    crate::file_utils::normpath(&pyutil::path_str(&file.path)),
-                    file.kind
-                );
-                self.rules.run(file, self.env, &self.tags, &self.skip_list)
+                crate::output::capture(|| {
+                    crate::log_debug!(
+                        "Examining {} of type {}",
+                        crate::file_utils::normpath(&pyutil::path_str(&file.path)),
+                        file.kind
+                    );
+                    self.rules.run(file, self.env, &self.tags, &self.skip_list)
+                })
             })
             .collect();
-        for r in rule_matches {
+        for (r, logs) in rule_matches {
+            crate::output::replay(logs);
             matches.extend(r);
         }
         for l in &self.lintables {

@@ -9,6 +9,8 @@ use once_cell::sync::Lazy;
 use regex::Regex;
 use std::io::{IsTerminal, Write};
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::sync::Mutex;
 
 static COLORED_STDOUT: AtomicBool = AtomicBool::new(true);
@@ -231,6 +233,106 @@ pub fn log_enabled(level: i32) -> bool {
     level >= LOG_LEVEL.load(Ordering::SeqCst)
 }
 
+/// A message to stderr that was produced while the thread was capturing.
+pub enum Rec {
+    Log(i32, String),
+    /// A deprecation block of ansible-core (`key` is used to de-duplicate).
+    Deprecation(String),
+}
+
+thread_local! {
+    static CAPTURE: RefCell<Option<Vec<Rec>>> = const { RefCell::new(None) };
+}
+
+/// Run `f` and keep the log lines and deprecation blocks it produces on
+/// this thread, so that the caller can print them later in a fixed order
+/// (the original runs files one after the other; we run them in parallel).
+pub fn capture<R>(f: impl FnOnce() -> R) -> (R, Vec<Rec>) {
+    let prev = CAPTURE.with(|c| c.replace(Some(Vec::new())));
+    let r = f();
+    let recs = CAPTURE.with(|c| c.replace(prev)).unwrap_or_default();
+    (r, recs)
+}
+
+/// Print captured records (in order).
+pub fn replay(recs: Vec<Rec>) {
+    for r in recs {
+        match r {
+            Rec::Log(level, msg) => log_now(level, &msg),
+            Rec::Deprecation(text) => emit_deprecation(&text),
+        }
+    }
+}
+
+static DEPRECATIONS: Lazy<Mutex<HashSet<String>>> = Lazy::new(|| Mutex::new(HashSet::new()));
+static DEPRECATION_NOTICE: AtomicBool = AtomicBool::new(false);
+
+fn write_raw_err(text: &str) {
+    let stderr = std::io::stderr();
+    let mut lock = stderr.lock();
+    let _ = lock.write_all(text.as_bytes());
+}
+
+fn emit_deprecation(text: &str) {
+    if !DEPRECATION_NOTICE.swap(true, Ordering::SeqCst) {
+        write_raw_err(
+            "[WARNING]: Deprecation warnings can be disabled by setting `deprecation_warnings=False` in ansible.cfg.\n",
+        );
+    }
+    if !DEPRECATIONS.lock().unwrap().insert(text.to_string()) {
+        return;
+    }
+    write_raw_err(text);
+}
+
+/// `Display().deprecated(...)` of ansible-core 2.22 for a value (`content`)
+/// with an origin (line, column) but no file.
+pub fn deprecated(msg: &str, help: Option<&str>, origin: Option<(usize, usize)>, content: &str) {
+    let mut text = format!("[DEPRECATION WARNING]: {msg} This feature will be removed from ansible-core version 2.23.\nOrigin: <unknown>");
+    if let Some((line, col)) = origin {
+        text.push_str(&format!(":{line}:{col}"));
+    }
+    text.push_str("\n\n");
+    text.push_str(&py_shorten(content, 120));
+    text.push_str("\n");
+    if let Some(h) = help {
+        text.push_str("\n");
+        text.push_str(h);
+        text.push('\n');
+    }
+    text.push('\n');
+    let captured = CAPTURE.with(|c| {
+        if let Some(v) = c.borrow_mut().as_mut() {
+            v.push(Rec::Deprecation(text.clone()));
+            true
+        } else {
+            false
+        }
+    });
+    if !captured {
+        emit_deprecation(&text);
+    }
+}
+
+/// Python `textwrap.shorten(text, width)`.
+pub fn py_shorten(text: &str, width: usize) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let joined = words.join(" ");
+    if joined.chars().count() <= width {
+        return joined;
+    }
+    let placeholder = " [...]";
+    let mut n = words.len();
+    while n > 0 {
+        let cand = words[..n].join(" ");
+        if cand.chars().count() + placeholder.len() <= width {
+            return format!("{cand}{placeholder}");
+        }
+        n -= 1;
+    }
+    placeholder.trim().to_string()
+}
+
 pub fn log(level: i32, msg: &str) {
     if !LOG_READY.load(Ordering::SeqCst) {
         PENDING.lock().unwrap().push((level, msg.to_string()));
@@ -239,6 +341,20 @@ pub fn log(level: i32, msg: &str) {
     if !log_enabled(level) {
         return;
     }
+    let captured = CAPTURE.with(|c| {
+        if let Some(v) = c.borrow_mut().as_mut() {
+            v.push(Rec::Log(level, msg.to_string()));
+            true
+        } else {
+            false
+        }
+    });
+    if !captured {
+        log_now(level, msg);
+    }
+}
+
+fn log_now(level: i32, msg: &str) {
     print_err(&format!("[dim]{:<8} {}[/]", level_name(level), msg), "\n");
 }
 

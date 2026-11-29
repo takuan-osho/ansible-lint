@@ -371,7 +371,16 @@ fn normalize_parameters(
     thing: &Node,
     action: Option<&str>,
     additional_args: Option<&Node>,
+    task: &Map,
 ) -> Result<(Option<String>, Map), ParserError> {
+    let task_origin = task.items.first().and_then(|(k, _)| k.pos).map(|p| (p.line, p.col));
+    let task_repr = Node {
+        v: Value::Map(task.clone()),
+        pos: None,
+        unsafe_tag: false,
+    }
+    .py_repr();
+    let task_repr = task_repr.as_str();
     let mut final_args = Map::new();
     if let Some(aa) = additional_args {
         match &aa.v {
@@ -379,7 +388,12 @@ fn normalize_parameters(
                 final_args.insert("_variable_params", aa.clone());
             }
             Value::Map(m) => update_map(&mut final_args, m),
-            Value::Null => {}
+            Value::Null => crate::output::deprecated(
+                "Ignoring empty task `args` keyword.",
+                Some("A mapping or template which resolves to a mapping is required."),
+                task_origin,
+                task_repr,
+            ),
             _ => return perr("The value of the task `args` keyword is invalid."),
         }
     }
@@ -390,7 +404,26 @@ fn normalize_parameters(
             Value::Map(m) => Some(m.clone()),
             Value::Str(s) => {
                 let check_raw = FREEFORM_ACTIONS.contains(&action);
-                Some(parse_kv(s, check_raw, thing.pos)?)
+                let kv = parse_kv(s, check_raw, thing.pos)?;
+                if additional_args.is_some() {
+                    let mut keys: Vec<String> = kv
+                        .iter()
+                        .map(|(k, _)| k.to_string())
+                        .filter(|k| k != "_raw_params")
+                        .collect();
+                    keys.sort();
+                    if !keys.is_empty() {
+                        let list: Vec<String> =
+                            keys.iter().map(|k| crate::yaml::value::py_str_repr(k)).collect();
+                        crate::output::deprecated(
+                            &format!("Merging legacy k=v args ({}) into task args.", list.join(", ")),
+                            Some("Include all task args in the task `args` mapping."),
+                            thing.pos.map(|p| (p.line, p.col)),
+                            s,
+                        );
+                    }
+                }
+                Some(kv)
             }
             Value::Vault(_) => {
                 let mut m = Map::new();
@@ -411,6 +444,12 @@ fn normalize_parameters(
         let mut args = None;
         match &thing.v {
             Value::Map(m) => {
+                crate::output::deprecated(
+                    "Using a mapping for `action` is deprecated.",
+                    Some("Use a string value for `action`."),
+                    thing.pos.map(|p| (p.line, p.col)),
+                    &thing.py_repr(),
+                );
                 if let Some(module) = m.get("module") {
                     let (a, module_args) = split_module_string(&module.py_str())?;
                     let mut ar = m.clone();
@@ -480,7 +519,7 @@ pub fn parse_module_args(
     let mut args = Map::new();
     let additional_args = task.get("args");
     if let Some(thing) = task.get("action") {
-        let (a, ar) = normalize_parameters(thing, None, additional_args)?;
+        let (a, ar) = normalize_parameters(thing, None, additional_args, task)?;
         action = a;
         args = ar;
         action_pos = thing.get("module").map(|m| m.pos).unwrap_or(thing.pos);
@@ -491,7 +530,7 @@ pub fn parse_module_args(
         }
         let thing = task.get("local_action").unwrap();
         delegate_to = Some(Node::str("localhost"));
-        let (a, ar) = normalize_parameters(thing, None, additional_args)?;
+        let (a, ar) = normalize_parameters(thing, None, additional_args, task)?;
         action = a;
         args = ar;
         action_pos = thing.get("module").map(|m| m.pos).unwrap_or(thing.pos);
@@ -520,7 +559,7 @@ pub fn parse_module_args(
             if let Some(a) = &action {
                 return perr(format!("conflicting action statements: {a}, {item}"));
             }
-            let (a, ar) = normalize_parameters(value, Some(&item), additional_args)?;
+            let (a, ar) = normalize_parameters(value, Some(&item), additional_args, task)?;
             action = a;
             args = ar;
             action_pos = k.pos;

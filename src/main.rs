@@ -230,6 +230,19 @@ fn run(argv: Vec<String>) -> Result<i32, Fatal> {
                 );
                 return Err(Fatal::exit(config::RC_INVALID_CONFIG));
             }
+            // The original loads the callback plugins of ansible-core when
+            // it creates the runtime, and ansible-core 2.22 reports two of
+            // them as deprecated.
+            if v.starts_with("2.22") {
+                for name in ["oneline", "tree"] {
+                    ansible_lint::output::deprecated(
+                        &format!("{name} has been deprecated. Use another callback plugin, or vendor and/or move the {name} callback to a collection."),
+                        None,
+                        None,
+                        name,
+                    );
+                }
+            }
         }
         Err(e) => {
             ansible_lint::log_error!("{e}");
