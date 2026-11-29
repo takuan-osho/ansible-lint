@@ -1,3 +1,316 @@
+//! Command-line entry point of the Rust port of ansible-lint.
+
+use ansible_lint::ansible::{AnsibleBackend, CliBackend};
+use ansible_lint::app::{self, App};
+use ansible_lint::config::{self, Fatal, Options};
+use ansible_lint::output::{self, print_out};
+use ansible_lint::runner::{get_matches, LintEnv};
+use ansible_lint::{cli, file_utils, pyutil, rules};
+use std::path::{Path, PathBuf};
+
+/// Make sure the `ansible` command can be found.
+fn path_inject() -> Result<(), Fatal> {
+    let mut paths: Vec<String> = std::env::var("PATH")
+        .unwrap_or_default()
+        .split(':')
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect();
+    let mut expanded = false;
+    for p in paths.iter_mut() {
+        if p.starts_with('~') {
+            *p = pyutil::expanduser(p);
+            expanded = true;
+        }
+    }
+    if expanded {
+        eprintln!(
+            "WARNING: PATH altered to expand ~ in it. Read https://stackoverflow.com/a/44704799/99834 and correct your system configuration."
+        );
+    }
+    let mut inject: Vec<String> = Vec::new();
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let d = pyutil::path_str(dir);
+            if dir.join("ansible").exists() && !paths.contains(&d) {
+                inject.push(d);
+            }
+        }
+    }
+    if !inject.is_empty() {
+        eprintln!(
+            "WARNING: PATH altered to include {} :: This is usually a sign of broken local setup, which can cause unexpected behaviors.",
+            inject.join(", ")
+        );
+    }
+    if !inject.is_empty() || expanded {
+        inject.extend(paths);
+        std::env::set_var("PATH", inject.join(":"));
+    }
+    if pyutil::which("ansible").is_none() {
+        return Err(Fatal::runtime(
+            "Failed to find runtime dependency 'ansible' in PATH",
+        ));
+    }
+    Ok(())
+}
+
+struct CacheLock {
+    path: PathBuf,
+    file: std::fs::File,
+}
+
+fn acquire_lock(cache_dir: &Path) -> Result<Option<CacheLock>, Fatal> {
+    use std::os::unix::io::AsRawFd;
+    let _ = std::fs::create_dir_all(cache_dir);
+    let path = cache_dir.join(".lock");
+    let Ok(file) = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&path)
+    else {
+        return Ok(None);
+    };
+    let start = std::time::Instant::now();
+    loop {
+        // SAFETY: the descriptor is valid while `file` is alive.
+        let rc = unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) };
+        if rc == 0 {
+            return Ok(Some(CacheLock { path, file }));
+        }
+        if start.elapsed().as_secs() >= 180 {
+            ansible_lint::log_error!(
+                "Timeout waiting for another instance of ansible-lint to release the lock."
+            );
+            return Err(Fatal::exit(config::RC_LOCK_TIMEOUT));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+fn release_lock(lock: Option<CacheLock>) {
+    if let Some(l) = lock {
+        drop(l.file);
+        let _ = std::fs::remove_file(l.path);
+    }
+}
+
+fn sanitize_list_options(list: &[String]) -> Vec<String> {
+    let mut set = std::collections::BTreeSet::new();
+    for tag in list {
+        for t in tag.split(',') {
+            set.insert(t.to_string());
+        }
+    }
+    set.into_iter().collect()
+}
+
+/// `>=2.16.19, !=2.17.*`
+fn ansible_version_supported(version: &str) -> bool {
+    let nums: Vec<u64> = version
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|s| !s.is_empty())
+        .take(3)
+        .filter_map(|s| s.parse().ok())
+        .collect();
+    let (major, minor, patch) = (
+        nums.first().copied().unwrap_or(0),
+        nums.get(1).copied().unwrap_or(0),
+        nums.get(2).copied().unwrap_or(0),
+    );
+    if (major, minor) == (2, 17) {
+        return false;
+    }
+    (major, minor, patch) >= (2, 16, 19)
+}
+
+fn display_markdown(md: &str) {
+    for tool in ["mdcat", "rich-cli", "glow", "mdless"] {
+        if pyutil::which(tool).is_some() {
+            use std::io::Write;
+            if let Ok(mut child) = std::process::Command::new(tool)
+                .stdin(std::process::Stdio::piped())
+                .spawn()
+            {
+                if let Some(mut stdin) = child.stdin.take() {
+                    let _ = stdin.write_all(md.as_bytes());
+                }
+                let _ = child.wait();
+                return;
+            }
+        }
+    }
+    eprintln!(
+        "WARNING: Unable to find any of the following tools to display markdown: mdcat, rich-cli, glow, mdless. Displaying raw markdown."
+    );
+    println!("{md}");
+}
+
+fn run(argv: Vec<String>) -> Result<i32, Fatal> {
+    path_inject()?;
+    let mut options: Options = cli::get_config(&argv)?;
+    options.cwd = pyutil::cwd();
+    if options.colored.is_none() {
+        options.colored = Some(output::should_do_markup(true));
+        options.colored_stderr = Some(output::should_do_markup(false));
+    }
+    options.tags = options.tags.iter().map(|t| config::normalize_tag(t)).collect();
+    options.skip_list = options
+        .skip_list
+        .iter()
+        .map(|t| config::normalize_tag(t))
+        .collect();
+    options.warn_list = options
+        .warn_list
+        .iter()
+        .map(|t| config::normalize_tag(t))
+        .collect();
+    file_utils::set_kinds(options.kinds.clone());
+
+    let isolated = !options.offline && !config::has_custom_ansible_env();
+    let listing =
+        options.version || options.list_profiles || options.list_rules || options.list_tags;
+    if !listing {
+        options.cache_dir = Some(ansible_lint::ansible::get_cache_dir(
+            Path::new(options.project_dir()),
+            isolated,
+        ));
+    }
+    options.project_dir = Some(pyutil::path_str(&pyutil::resolve(Path::new(
+        options.project_dir(),
+    ))));
+    let mut lock = None;
+    if let Some(cache_dir) = &options.cache_dir {
+        if !options.offline {
+            lock = acquire_lock(cache_dir)?;
+        }
+    }
+    if std::env::var_os("ANSIBLE_DEVEL_WARNING").is_none() {
+        std::env::set_var("ANSIBLE_DEVEL_WARNING", "false");
+    }
+    output::reconfigure(options.colored, options.colored_stderr);
+
+    let mut backend = CliBackend::new(
+        Path::new(options.project_dir()),
+        options.cache_dir.clone(),
+        isolated,
+    );
+
+    if options.version {
+        let core = backend.version().unwrap_or_else(|_| "unknown".into());
+        print_out(
+            &format!(
+                "ansible-lint [repr.number]{}[/] using[dim] ansible-core:[repr.number]{core}[/][/]",
+                config::VERSION
+            ),
+            "\n",
+        );
+        output::initialize_logger(options.verbosity as i32);
+        release_lock(lock);
+        return Ok(0);
+    }
+    output::initialize_logger(options.verbosity as i32);
+    ansible_lint::log_debug!("CWD: {}", pyutil::cwd().display());
+
+    if options.list_profiles {
+        display_markdown(&app::profiles_as_md());
+        return Ok(0);
+    }
+
+    // application setup
+    if let Some(profile) = &options.profile {
+        if let Some(p) = config::get_profile(profile) {
+            options.skip_list.extend(p.skip_list.clone());
+        }
+    }
+    options.skip_list = sanitize_list_options(&options.skip_list);
+    options.warn_list = sanitize_list_options(&options.warn_list);
+
+    match backend.version() {
+        Ok(v) => {
+            if !ansible_version_supported(&v) {
+                ansible_lint::log_error!(
+                    "ansible-lint requires ansible-core>=2.16.19,!=2.17.* and current version is {v}"
+                );
+                return Err(Fatal::exit(config::RC_INVALID_CONFIG));
+            }
+        }
+        Err(e) => {
+            ansible_lint::log_error!("{e}");
+            return Err(Fatal::exit(config::RC_INVALID_CONFIG));
+        }
+    }
+    if !listing {
+        backend.prepare_ansible_paths();
+    }
+
+    let collection = rules::RulesCollection::new(&options, rules::builtin::all_rules());
+    if options.list_rules {
+        print_out(&app::rules_as_str(&collection), "\n");
+        return Ok(0);
+    }
+    if options.list_tags {
+        match collection.list_tags() {
+            Ok(text) => print_out(&text, "\n"),
+            Err(e) => return Err(Fatal::runtime(e)),
+        }
+        return Ok(0);
+    }
+
+    let env = LintEnv {
+        options: &options,
+        ansible: &backend,
+    };
+    let mut result = get_matches(&collection, &env)?;
+    let mut mark_as_success = true;
+    result
+        .matches
+        .retain(|m| !options.skip_list.contains(&m.tag));
+    let ignore_map = app::load_ignore_txt(options.ignore_file.as_deref())?;
+    result.matches.retain(|m| {
+        match ignore_map
+            .get(&m.filename)
+            .and_then(|rules| rules.iter().find(|r| r.rule == m.tag))
+        {
+            Some(r) => !r.skip,
+            None => true,
+        }
+    });
+    if options.strict && !result.matches.is_empty() {
+        mark_as_success = false;
+    }
+    for m in result.matches.iter_mut() {
+        if ignore_map
+            .get(&m.filename)
+            .map(|rules| rules.iter().any(|r| r.rule == m.tag))
+            .unwrap_or(false)
+        {
+            m.ignored = true;
+            ansible_lint::log_debug!("Ignored: {}", m.repr());
+        }
+    }
+
+    let application = App::new(&options);
+    application.render_matches(&result.matches);
+    file_utils::cleanup_temp_files();
+    release_lock(lock);
+    Ok(application.report_outcome(&result.matches, &result.files, mark_as_success))
+}
+
 fn main() {
-    println!("ansible-lint (rust port): work in progress");
+    // A panic inside a rule is reported as a warning by the rule engine.
+    std::panic::set_hook(Box::new(|_| {}));
+    let argv: Vec<String> = std::env::args().skip(1).collect();
+    let code = match run(argv) {
+        Ok(code) => code,
+        Err(f) => {
+            if !f.printed && !f.message.is_empty() {
+                eprintln!("{}", f.message);
+            }
+            file_utils::cleanup_temp_files();
+            f.code
+        }
+    };
+    std::process::exit(code);
 }

@@ -19,6 +19,7 @@ regex = "1"
 serde_json = { version = "=1.0.140", features = ["preserve_order"] }
 sha2 = "0.10"
 libc = "0.2"
+rayon = "1"
 
 [profile.release]
 opt-level = 3

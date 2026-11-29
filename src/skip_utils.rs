@@ -93,12 +93,7 @@ impl Skips {
     }
 }
 
-fn is_nested_task(task: &Node) -> bool {
-    match task.as_map() {
-        Some(m) => NESTED_TASK_KEYS.iter().any(|k| m.contains_key(k)),
-        None => false,
-    }
-}
+use crate::utils::is_nested_task;
 
 fn apply_to_task(task: &mut Node, skips: &Skips) {
     if !task.is_map() {
