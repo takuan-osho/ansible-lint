@@ -334,6 +334,8 @@ fn py_type_repr(n: &Node) -> String {
 
 pub struct ParsedAction {
     pub action: String,
+    /// Position of the action name (the task key, or the action string).
+    pub action_pos: Option<Pos>,
     pub args: Map,
     /// `None` when the task has no `delegate_to` (a sentinel in the original).
     pub delegate_to: Option<Node>,
@@ -473,6 +475,7 @@ pub fn parse_module_args(
     is_action: Option<ActionCheck>,
 ) -> Result<ParsedAction, ParserError> {
     let mut action: Option<String> = None;
+    let mut action_pos: Option<Pos> = None;
     let mut delegate_to = task.get("delegate_to").cloned();
     let mut args = Map::new();
     let additional_args = task.get("args");
@@ -480,6 +483,7 @@ pub fn parse_module_args(
         let (a, ar) = normalize_parameters(thing, None, additional_args)?;
         action = a;
         args = ar;
+        action_pos = thing.get("module").map(|m| m.pos).unwrap_or(thing.pos);
     }
     if task.contains_key("local_action") {
         if action.is_some() {
@@ -490,6 +494,7 @@ pub fn parse_module_args(
         let (a, ar) = normalize_parameters(thing, None, additional_args)?;
         action = a;
         args = ar;
+        action_pos = thing.get("module").map(|m| m.pos).unwrap_or(thing.pos);
     }
     let mut first_non_task: Option<String> = None;
     for (k, value) in &task.items {
@@ -518,11 +523,13 @@ pub fn parse_module_args(
             let (a, ar) = normalize_parameters(value, Some(&item), additional_args)?;
             action = a;
             args = ar;
+            action_pos = k.pos;
         }
     }
     match action {
         Some(action) => Ok(ParsedAction {
             action,
+            action_pos,
             args,
             delegate_to,
         }),
@@ -656,6 +663,7 @@ impl Task {
                 }
             };
             let mut action = parsed.action;
+            let action_name_pos = parsed.action_pos;
             let mut arguments = parsed.args;
             match parsed.delegate_to {
                 Some(d) => result.insert("delegate_to", d),
@@ -677,7 +685,10 @@ impl Task {
                 .unwrap_or(&action)
                 .to_string();
             action_map.insert("__ansible_module__", Node::str(&short));
-            action_map.insert("__ansible_module_original__", Node::str(&action));
+            action_map.insert(
+                "__ansible_module_original__",
+                Node::at(Value::Str(action.clone()), action_name_pos),
+            );
             update_map(&mut action_map, &arguments);
             // keep the position of the module arguments, when they are a mapping
             let action_pos = raw.get(&action).filter(|n| n.is_map()).and_then(|n| n.pos);

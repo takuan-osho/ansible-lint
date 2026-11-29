@@ -721,6 +721,14 @@ impl<'a> Runner<'a> {
             lintable: lintable.clone(),
             tag: "load-failure",
         };
+        // Plugins next to the examined files can be used by them.
+        {
+            let parent = lintable.path.parent().unwrap_or(Path::new("."));
+            let p = pyutil::path_str(parent);
+            let playbook_dir = if p.is_empty() { ".".to_string() } else { p };
+            let resolved = pyutil::path_str(&pyutil::resolve(parent));
+            self.env.ansible.add_plugin_dirs(&[playbook_dir, resolved]);
+        }
         let data: Arc<Node> = if lintable.kind == "role" {
             let mut role = Map::new();
             role.insert("role", Node::str(&pyutil::path_str(&lintable.path)));
@@ -1060,7 +1068,11 @@ impl<'a> Runner<'a> {
             }
         }
         possible.push(path_dwim(basedir, ""));
-        possible.into_iter().find(|p| Path::new(p).is_dir())
+        let found = possible.into_iter().find(|p| Path::new(p).is_dir());
+        if let Some(role_path) = &found {
+            self.env.ansible.add_plugin_dirs(&[role_path.clone()]);
+        }
+        found
     }
 
     fn import_playbook_children(

@@ -4,6 +4,7 @@ use super::Rule;
 use once_cell::sync::Lazy;
 
 mod event_query;
+mod fqcn;
 pub mod helpers;
 mod meta;
 pub mod name;
@@ -62,6 +63,8 @@ static RULES: Lazy<Vec<&'static dyn Rule>> = Lazy::new(|| {
         leak!(name::ValidateSchemaRule),
         leak!(var_naming::VariableNamingRule),
         leak!(event_query::EventQueryRule),
+        leak!(fqcn::FQCNBuiltinsRule::new()),
+        leak!(fqcn::ArgsRule),
         leak!(meta::GalaxyVersionIncorrectRule),
         leak!(meta::CheckRequiresAnsibleVersion),
         leak!(meta::RoleArgumentSpec),

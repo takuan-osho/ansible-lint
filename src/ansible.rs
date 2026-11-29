@@ -22,6 +22,30 @@ pub struct CommandOutput {
     pub stderr: String,
 }
 
+/// Result of resolving a module or action name.
+#[derive(Debug, Clone, Default)]
+pub struct PluginInfo {
+    pub resolved: bool,
+    pub resolved_fqcn: Option<String>,
+    /// `str(resolved_fqcn)` (for a log message).
+    pub resolved_fqcn_repr: String,
+    pub plugin_resolved_path: Option<String>,
+    pub plugin_resolved_name: Option<String>,
+}
+
+/// Result of validating module arguments.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ArgsOutcome {
+    /// The arguments were accepted.
+    Passed,
+    /// The module could not be loaded for validation.
+    NoSpec,
+    /// The module has no `main` function.
+    NoMain,
+    /// The module ended; the text is what it printed (may be empty).
+    Done(String),
+}
+
 /// Capabilities that depend on Ansible.
 pub trait AnsibleBackend: Send + Sync {
     /// Version of ansible-core, for example `2.22.0`.
@@ -37,6 +61,24 @@ pub trait AnsibleBackend: Send + Sync {
     /// Names of the available become plugins, sorted
     /// (`ansible-doc --json -l -t become`).
     fn become_plugins(&self) -> Result<Vec<String>, String>;
+
+    /// Resolve a module or action name (`load_plugin` of the original).
+    fn load_plugin(&self, name: &str) -> Result<PluginInfo, String>;
+
+    /// Run the argument validation of a module.
+    fn validate_module_args(
+        &self,
+        plugin: &PluginInfo,
+        args: &serde_json::Value,
+        inject_async_dir: bool,
+    ) -> Result<ArgsOutcome, String>;
+
+    /// Directories whose adjacent plugin directories are searched (the
+    /// directories of the examined files).
+    fn add_plugin_dirs(&self, dirs: &[String]);
+
+    /// Low-level request to the Python helper (used by the `jinja` rule).
+    fn helper_request(&self, req: &serde_json::Value) -> Result<serde_json::Value, String>;
 
     /// Environment variables used for Ansible commands.
     fn environ(&self) -> &HashMap<String, String>;
@@ -210,6 +252,8 @@ pub struct CliBackend {
     version: OnceLock<Result<String, String>>,
     version_output: OnceLock<CommandOutput>,
     become_plugins: OnceLock<Result<Vec<String>, String>>,
+    plugin_cache: std::sync::Mutex<HashMap<String, Result<PluginInfo, String>>>,
+    helper: crate::pyhelper::Handle,
     playbook_cache: std::sync::Mutex<HashMap<String, bool>>,
 }
 
@@ -251,6 +295,8 @@ impl CliBackend {
             version: OnceLock::new(),
             version_output: OnceLock::new(),
             become_plugins: OnceLock::new(),
+            plugin_cache: std::sync::Mutex::new(HashMap::new()),
+            helper: crate::pyhelper::Handle::default(),
             playbook_cache: std::sync::Mutex::new(HashMap::new()),
         }
     }
@@ -470,6 +516,59 @@ impl AnsibleBackend for CliBackend {
                 Ok(keys)
             })
             .clone()
+    }
+
+    fn load_plugin(&self, name: &str) -> Result<PluginInfo, String> {
+        if let Some(p) = self.plugin_cache.lock().unwrap().get(name) {
+            return p.clone();
+        }
+        let result = self
+            .helper_request(&serde_json::json!({"op": "load_plugin", "name": name}))
+            .map(|v| PluginInfo {
+                resolved: v["resolved"].as_bool().unwrap_or(false),
+                resolved_fqcn: v["resolved_fqcn"].as_str().map(String::from),
+                resolved_fqcn_repr: v["resolved_fqcn_repr"]
+                    .as_str()
+                    .unwrap_or("None")
+                    .to_string(),
+                plugin_resolved_path: v["plugin_resolved_path"].as_str().map(String::from),
+                plugin_resolved_name: v["plugin_resolved_name"].as_str().map(String::from),
+            });
+        self.plugin_cache
+            .lock()
+            .unwrap()
+            .insert(name.to_string(), result.clone());
+        result
+    }
+
+    fn validate_module_args(
+        &self,
+        plugin: &PluginInfo,
+        args: &serde_json::Value,
+        inject_async_dir: bool,
+    ) -> Result<ArgsOutcome, String> {
+        let v = self.helper_request(&serde_json::json!({
+            "op": "validate_args",
+            "name": plugin.plugin_resolved_name,
+            "path": plugin.plugin_resolved_path,
+            "args": args,
+            "inject_async_dir": inject_async_dir,
+        }))?;
+        Ok(match v["result"].as_str() {
+            Some("passed") => ArgsOutcome::Passed,
+            Some("no_spec") => ArgsOutcome::NoSpec,
+            Some("no_main") => ArgsOutcome::NoMain,
+            _ => ArgsOutcome::Done(v["failed_msg"].as_str().unwrap_or("").to_string()),
+        })
+    }
+
+    fn add_plugin_dirs(&self, dirs: &[String]) {
+        self.helper.add_plugin_dirs(dirs);
+    }
+
+    fn helper_request(&self, req: &serde_json::Value) -> Result<serde_json::Value, String> {
+        self.helper
+            .request(&self.environ, &self.config.collections_paths, req)
     }
 
     fn environ(&self) -> &HashMap<String, String> {
