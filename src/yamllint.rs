@@ -22,6 +22,9 @@ pub struct RuleConf {
     pub level: String,
     pub opts: HashMap<String, Opt>,
     pub ignore: Option<GitIgnoreSpec>,
+    /// The order of the keys of the Python dict of the original (`level`
+    /// included); only used to print the configuration.
+    pub order: Vec<String>,
 }
 
 impl RuleConf {
@@ -279,6 +282,46 @@ impl YamlLintConfig {
         config
     }
 
+    /// Python `repr()` of the rules dict of the original.
+    pub fn py_repr(&self) -> String {
+        use crate::yaml::value::py_str_repr as s;
+        let items: Vec<String> = self
+            .rules
+            .iter()
+            .map(|(id, conf)| {
+                let val = match conf {
+                    None => "False".to_string(),
+                    Some(c) => {
+                        let parts: Vec<String> = c
+                            .order
+                            .iter()
+                            .filter_map(|k| {
+                                let v = if k == "level" {
+                                    s(&c.level)
+                                } else {
+                                    match c.opts.get(k)? {
+                                        Opt::Bool(true) => "True".into(),
+                                        Opt::Bool(false) => "False".into(),
+                                        Opt::Int(i) => i.to_string(),
+                                        Opt::Str(x) => s(x),
+                                        Opt::List(l) => format!(
+                                            "[{}]",
+                                            l.iter().map(|x| s(x)).collect::<Vec<_>>().join(", ")
+                                        ),
+                                    }
+                                };
+                                Some(format!("{}: {v}", s(k)))
+                            })
+                            .collect();
+                        format!("{{{}}}", parts.join(", "))
+                    }
+                };
+                format!("{}: {val}", s(id))
+            })
+            .collect();
+        format!("{{{}}}", items.join(", "))
+    }
+
     /// Parse a configuration text (with its `extends` chain).
     fn from_text(text: &str) -> Result<YamlLintConfig, ConfigError> {
         let (raw, extends, ignore) = parse_raw_rules(text)?;
@@ -318,10 +361,29 @@ impl YamlLintConfig {
                 },
                 Raw::Map(items) => {
                     let existing = pos.and_then(|p| self.rules[p].1.take());
-                    let mut conf = existing.unwrap_or_else(|| RuleConf {
-                        level: "error".into(),
-                        opts: defaults(&id).into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
-                        ignore: None,
+                    let mut conf = existing.unwrap_or_else(|| {
+                        // the keys of the file first, then `level` and the
+                        // defaults that the file does not mention
+                        let mut order: Vec<String> = Vec::new();
+                        for (k, _) in &items {
+                            if k != "ignore" && k != "ignore-from-file" && !order.contains(k) {
+                                order.push(k.clone());
+                            }
+                        }
+                        if !order.iter().any(|k| k == "level") {
+                            order.push("level".into());
+                        }
+                        for (k, _) in defaults(&id) {
+                            if !order.iter().any(|o| o == k) {
+                                order.push(k.to_string());
+                            }
+                        }
+                        RuleConf {
+                            level: "error".into(),
+                            opts: defaults(&id).into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+                            ignore: None,
+                            order,
+                        }
                     });
                     for (k, v) in items {
                         match k.as_str() {
@@ -329,6 +391,9 @@ impl YamlLintConfig {
                             "ignore" => conf.ignore = ignore_spec(&v),
                             "ignore-from-file" => {}
                             _ => {
+                                if !conf.order.contains(&k) {
+                                    conf.order.push(k.clone());
+                                }
                                 conf.opts.insert(k, to_opt(&v));
                             }
                         }
@@ -385,6 +450,7 @@ impl YamlLintConfig {
             }
         }
         config.validate_compatibility(loaded_file.as_deref());
+        crate::log_debug!("Effective yamllint rules used: {}", config.py_repr());
         for (id, conf) in &config.rules {
             if conf.is_some() && !SUPPORTED.contains(&id.as_str()) {
                 crate::log_warning!(
@@ -406,6 +472,11 @@ impl YamlLintConfig {
                 (Some(p), Some(c)) => match out.rules[p].1.as_mut() {
                     Some(existing) => {
                         existing.level = c.level;
+                        for k in &c.order {
+                            if !existing.order.contains(k) {
+                                existing.order.push(k.clone());
+                            }
+                        }
                         for (k, v) in c.opts {
                             existing.opts.insert(k, v);
                         }
