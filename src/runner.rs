@@ -459,6 +459,7 @@ impl<'a> Runner<'a> {
                 })
                 .cloned()
                 .collect();
+            self.env.ansible.prepare_syntax_checks(files.len());
             let results: Vec<Vec<MatchError>> = files
                 .par_iter()
                 .map(|l| self.syntax_check_matches(l))

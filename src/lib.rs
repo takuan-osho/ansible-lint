@@ -24,5 +24,6 @@ pub mod rules;
 pub mod runner;
 pub mod mockings;
 pub mod pyhelper;
+pub mod syntax_server;
 pub mod yamllint;
 pub mod pyfmt;

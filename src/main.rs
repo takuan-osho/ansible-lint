@@ -198,7 +198,7 @@ fn run(argv: Vec<String>) -> Result<i32, Fatal> {
     );
 
     if options.version {
-        let core = backend.version().unwrap_or_else(|_| "unknown".into());
+        let core = backend.quick_version().unwrap_or_else(|_| "unknown".into());
         print_out(
             &format!(
                 "ansible-lint [repr.number]{}[/] using[dim] ansible-core:[repr.number]{core}[/][/]",

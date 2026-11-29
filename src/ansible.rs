@@ -58,6 +58,10 @@ pub trait AnsibleBackend: Send + Sync {
     /// --syntax-check` succeeds).
     fn has_playbook(&self, playbook: &str) -> bool;
 
+    /// Hint that `count` syntax checks are about to run (a backend may
+    /// prepare to run them faster).
+    fn prepare_syntax_checks(&self, _count: usize) {}
+
     /// Names of the available become plugins, sorted
     /// (`ansible-doc --json -l -t become`).
     fn become_plugins(&self) -> Result<Vec<String>, String>;
@@ -258,6 +262,7 @@ pub struct CliBackend {
     plugin_cache: std::sync::Mutex<HashMap<String, Result<PluginInfo, String>>>,
     helper: crate::pyhelper::Handle,
     playbook_cache: std::sync::Mutex<HashMap<String, bool>>,
+    syntax_server: std::sync::Mutex<Option<std::sync::Arc<crate::syntax_server::SyntaxServer>>>,
 }
 
 fn update_env(environ: &mut HashMap<String, String>, varname: &str, value: &[String]) {
@@ -303,7 +308,29 @@ impl CliBackend {
             plugin_cache: std::sync::Mutex::new(HashMap::new()),
             helper: crate::pyhelper::Handle::default(),
             playbook_cache: std::sync::Mutex::new(HashMap::new()),
+            syntax_server: std::sync::Mutex::new(None),
         }
+    }
+
+    /// Version of ansible-core read with a minimal Python start-up (only
+    /// `ansible.release` is imported). Falls back to `version()`.
+    pub fn quick_version(&self) -> Result<String, String> {
+        if self.version.get().is_none() {
+            let python = crate::pyhelper::find_python(&self.environ);
+            let out = self.run(
+                &[
+                    python.as_str(),
+                    "-c",
+                    "from ansible import release; print(release.__version__)",
+                ],
+                &[],
+            );
+            let v = out.stdout.trim();
+            if out.rc == 0 && !v.is_empty() && !v.contains('\n') {
+                return Ok(v.to_string());
+            }
+        }
+        self.version()
     }
 
     fn version_output(&self) -> CommandOutput {
@@ -633,6 +660,12 @@ impl CliBackend {
     }
 }
 
+/// Variables added to every syntax check.
+const SYNTAX_CHECK_ENV: [(&str, &str); 2] = [
+    ("PYTHONWARNINGS", "ignore"),
+    ("ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED", "False"),
+];
+
 impl AnsibleBackend for CliBackend {
     fn version(&self) -> Result<String, String> {
         self.version
@@ -669,13 +702,26 @@ impl AnsibleBackend for CliBackend {
             args.push("--extra-vars");
             args.push(ev);
         }
-        self.run(
-            &args,
-            &[
-                ("PYTHONWARNINGS", "ignore"),
-                ("ANSIBLE_INVENTORY_ANY_UNPARSED_IS_FAILED", "False"),
-            ],
-        )
+        let server = self.syntax_server.lock().unwrap().clone();
+        if let Some(server) = server {
+            if let Some(out) = server.run(&self.environ, &args[1..]) {
+                return out;
+            }
+        }
+        self.run(&args, &SYNTAX_CHECK_ENV)
+    }
+
+    fn prepare_syntax_checks(&self, count: usize) {
+        // A server pays off when several playbooks are checked. It is
+        // started in the background; checks use it once it is ready.
+        if count < 6 || std::env::var_os("ANSIBLE_LINT_NO_FORK_SERVER").is_some() {
+            return;
+        }
+        let mut guard = self.syntax_server.lock().unwrap();
+        if guard.is_none() {
+            *guard = crate::syntax_server::SyntaxServer::start(&self.environ, &SYNTAX_CHECK_ENV)
+                .map(std::sync::Arc::new);
+        }
     }
 
     fn has_playbook(&self, playbook: &str) -> bool {
