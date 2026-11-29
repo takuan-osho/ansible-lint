@@ -103,7 +103,7 @@ fn split_paths(value: &str) -> Vec<String> {
         .collect()
 }
 
-fn find_ansible_cfg(environ: &HashMap<String, String>) -> Option<PathBuf> {
+pub(crate) fn find_ansible_cfg(environ: &HashMap<String, String>) -> Option<PathBuf> {
     if let Some(p) = environ.get("ANSIBLE_CONFIG") {
         let p = PathBuf::from(pyutil::expanduser(p));
         if p.is_dir() {
@@ -133,7 +133,7 @@ fn find_ansible_cfg(environ: &HashMap<String, String>) -> Option<PathBuf> {
 }
 
 /// Read `[defaults]` keys of an ini file.
-fn read_cfg_defaults(path: &Path) -> HashMap<String, String> {
+pub(crate) fn read_cfg_defaults(path: &Path) -> HashMap<String, String> {
     let mut out = HashMap::new();
     let Ok(text) = std::fs::read_to_string(path) else {
         return out;

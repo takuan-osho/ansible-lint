@@ -214,36 +214,87 @@ pub fn decrypt(text: &str, password: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// The secrets to try: the password files of the Ansible configuration, or
-/// the dummy password of ansible-lint when there are none.
+/// The secrets to try (`CLI.setup_vault_secrets` with the configuration of
+/// Ansible): the password files of `vault_identity_list` and
+/// `vault_password_file`. When there are none, or one of them cannot be
+/// read (Ansible raises an error, which the original ignores), the dummy
+/// password of ansible-lint is used.
 fn secrets() -> Vec<Vec<u8>> {
-    let mut files: Vec<String> = Vec::new();
-    if let Ok(list) = std::env::var("ANSIBLE_VAULT_IDENTITY_LIST") {
+    let environ: std::collections::HashMap<String, String> = std::env::vars().collect();
+    let cfg_path = crate::ansible::find_ansible_cfg(&environ);
+    let cfg = cfg_path
+        .as_ref()
+        .map(|p| crate::ansible::read_cfg_defaults(p))
+        .unwrap_or_default();
+    let cfg_dir = cfg_path
+        .as_ref()
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()))
+        .unwrap_or_default();
+    // (value, base directory for relative paths)
+    let pick = |env: &str, key: &str| -> Option<(String, std::path::PathBuf)> {
+        if let Some(v) = environ.get(env).filter(|v| !v.is_empty()) {
+            return Some((v.clone(), crate::pyutil::cwd()));
+        }
+        cfg.get(key)
+            .filter(|v| !v.is_empty())
+            .map(|v| (v.clone(), cfg_dir.clone()))
+    };
+    let resolve = |value: &str, base: &std::path::Path| -> std::path::PathBuf {
+        let p = std::path::PathBuf::from(crate::pyutil::expandvars(&crate::pyutil::expanduser(value)));
+        if p.is_absolute() {
+            p
+        } else {
+            base.join(p)
+        }
+    };
+    let mut files: Vec<std::path::PathBuf> = Vec::new();
+    if let Some((list, base)) = pick("ANSIBLE_VAULT_IDENTITY_LIST", "vault_identity_list") {
         for item in list.split(',') {
             let item = item.trim();
             let path = item.rsplit_once('@').map(|(_, p)| p).unwrap_or(item);
-            if !path.is_empty() && path != "prompt" {
-                files.push(path.to_string());
+            if !path.is_empty() && path != "prompt" && path != "prompt_ask_vault_pass" {
+                files.push(resolve(path, &base));
             }
         }
     }
-    if let Ok(f) = std::env::var("ANSIBLE_VAULT_PASSWORD_FILE") {
-        if !f.is_empty() {
-            files.push(f);
-        }
+    if let Some((f, base)) = pick("ANSIBLE_VAULT_PASSWORD_FILE", "vault_password_file") {
+        files.push(resolve(&f, &base));
     }
     let mut out = Vec::new();
-    for f in files {
-        let path = crate::pyutil::expanduser(&f);
-        if let Ok(bytes) = std::fs::read(&path) {
-            let text = String::from_utf8_lossy(&bytes);
-            out.push(text.trim().as_bytes().to_vec());
+    for path in files {
+        match read_password_file(&path) {
+            Some(p) => out.push(p),
+            None => {
+                out.clear();
+                break;
+            }
         }
     }
     if out.is_empty() {
         out.push(DEFAULT_VAULT_PASSWORD.as_bytes().to_vec());
     }
     out
+}
+
+/// A password file, or the output of a password script (executable file).
+fn read_password_file(path: &Path) -> Option<Vec<u8>> {
+    let meta = std::fs::metadata(path).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if meta.permissions().mode() & 0o111 != 0 {
+            let out = std::process::Command::new(path).output().ok()?;
+            if !out.status.success() {
+                return None;
+            }
+            let text = String::from_utf8_lossy(&out.stdout);
+            return Some(text.trim().as_bytes().to_vec());
+        }
+    }
+    let _ = meta;
+    let bytes = std::fs::read(path).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
+    Some(text.trim().as_bytes().to_vec())
 }
 
 /// Read a file. A vault is decrypted; `Err` if no secret fits.
