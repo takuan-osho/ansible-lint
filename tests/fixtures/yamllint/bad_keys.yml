@@ -1,0 +1,7 @@
+---
+foo: 1
+foo: 2
+bar: {a: 1,b: 2}
+# comment
+#bad comment
+long: xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx

@@ -1,0 +1,8 @@
+rules:
+  line-length:
+    max: 40
+  truthy: disable
+  document-start: disable
+  indentation:
+    spaces: 4
+    indent-sequences: false

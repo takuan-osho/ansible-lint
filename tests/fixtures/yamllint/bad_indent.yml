@@ -1,0 +1,12 @@
+---
+items:
+    - a
+    - b
+map:
+   k: v
+empty:
+
+
+
+end: yes
+trail: 1   

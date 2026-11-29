@@ -1,0 +1,50 @@
+--version
+--offline -f json examples/playbooks/example.yml
+--offline -f codeclimate examples/playbooks/example.yml
+--offline -f sarif examples/playbooks/example.yml
+--offline -f quiet examples/playbooks/example.yml
+--offline -f full examples/playbooks/example.yml
+--offline -f md examples/playbooks/example.yml
+--offline -f brief examples/playbooks/example.yml
+--offline -f pep8 -q examples/playbooks/example.yml
+--offline -qq examples/playbooks/example.yml
+--offline -p examples/playbooks/example.yml
+--offline --nocolor examples/playbooks/example.yml
+--offline --force-color examples/playbooks/example.yml
+--offline -v examples/playbooks/example.yml
+-L
+-L -f md
+-L -f plain
+-T
+-P
+-P -f md
+--offline --profile min examples/playbooks/example.yml
+--offline --profile basic examples/playbooks/example.yml
+--offline --profile production examples/playbooks/lots_of_warnings.yml
+--offline -t yaml examples/playbooks/example.yml
+--offline -t idempotency examples/playbooks
+--offline -x yaml,name examples/playbooks/example.yml
+--offline -w yaml -w name examples/playbooks/example.yml
+--offline --strict -w yaml examples/playbooks/example.yml
+--offline --enable-list no-log-password examples/playbooks/transform-no-log-password.yml
+--offline --exclude examples/playbooks/example.yml examples/playbooks/example.yml examples/playbooks/become.yml
+--offline -f pep8 examples/playbooks/does-not-exist.yml
+--offline -f pep8 examples/roles/name_prefix
+--offline -f pep8 examples/playbooks/syntax-error.yml
+--offline -f pep8 -c examples/playbooks/.ansible-lint examples/playbooks/example.yml
+--offline -f pep8 --fix=bogus examples/playbooks/example.yml
+--offline -f pep8 --fix=name,none examples/playbooks/example.yml
+--offline -f pep8 --yamllint-file examples/yamllint/relaxed.yaml examples/playbooks/example.yml
+--offline -f pep8 --show-relpath examples/playbooks/example.yml
+--offline -f pep8 -r examples/rules examples/playbooks/example.yml
+--offline -f pep8 --project-dir examples examples/playbooks/example.yml
+--offline -f pep8 --skip-list bogus-rule examples/playbooks/example.yml
+--offline -f pep8 -t bogus-tag examples/playbooks/example.yml
+--offline --sarif-file $OUT_DIR/cli/x.sarif examples/playbooks/example.yml
+--help
+--offline -f pep8 examples/playbooks/example.yml examples/playbooks/become.yml -x name
+--offline -f codeclimate examples/roles
+--offline -f json examples/playbooks/syntax-error.yml
+--offline -f pep8 examples/playbooks/vars
+--offline -f pep8 --profile=bogus examples/playbooks/example.yml
+--offline -f bogus examples/playbooks/example.yml

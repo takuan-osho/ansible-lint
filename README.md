@@ -1,9 +1,116 @@
 # ansible-lint-in-rust
 
-A Rust port of [ansible-lint](https://github.com/ansible/ansible-lint) `v26.11.1`.
+An unofficial Rust port of [ansible-lint](https://github.com/ansible/ansible-lint)
+**v26.11.1**. It is a drop-in replacement for the `ansible-lint` command: same
+command line, same output, same exit codes, and the same `--fix` results.
 
-This is a derived work of ansible-lint and is distributed under
-`GPL-3.0-or-later` (see `COPYING`). The original copyright notices are kept
-in `NOTICE.md`.
+The port is not affiliated with the ansible-lint project or Red Hat.
 
-Status: work in progress.
+## Status
+
+The port is almost complete.
+
+- All 50 built-in rules are ported. On the 530 example and fixture files of the
+  original repository they report the same matches as the original.
+- Output formats (default, quiet, pep8, codeclimate, json, SARIF, annotations,
+  md, ...), profiles, config files, `noqa`/skip comments and `--fix` are
+  ported. YAML is loaded, linted (yamllint) and formatted (ruamel.yaml style)
+  natively.
+- Goals: at least 99.9 % compatibility with the original on the test corpora,
+  and at least 10 % faster.
+- Parts that still call Python and Ansible are behind one trait
+  (`AnsibleBackend`) so that they can be replaced by Rust later.
+
+Known differences from the original (for example `--version` shows only
+ansible-core, custom Python rules are not loaded, schemas are bundled and not
+refreshed) are listed in [`docs/porting-notes.md`](docs/porting-notes.md).
+
+## Requirements
+
+- A recent stable **Rust** toolchain (edition 2021) to build.
+- **ansible-core** must be installed and `ansible`, `ansible-playbook`,
+  `ansible-doc` and `ansible-galaxy` must be in `PATH`. Version 2.16.19 or
+  later, except 2.17.x (the same limits as ansible-lint). The port is compared
+  with ansible-core 2.22.
+- **Python 3** with ansible-core: the port starts a small helper script with
+  the Python interpreter of the `ansible` command found in `PATH` (the one in
+  its first line). The helper resolves plugins, validates module arguments and
+  evaluates templates. Nothing else from the original ansible-lint package is
+  needed.
+
+## Build
+
+```sh
+cargo build --release
+```
+
+The program is `target/release/ansible-lint`.
+
+## Usage
+
+The command line is the one of ansible-lint. Examples:
+
+```sh
+# lint the current project
+ansible-lint
+
+# lint given files, without network access
+ansible-lint --offline playbooks/site.yml roles/
+
+# other output format and profile
+ansible-lint -f pep8 --profile production playbooks/
+
+# list rules, tags and profiles
+ansible-lint -L
+ansible-lint -T
+ansible-lint -P
+
+# rewrite files that can be fixed
+ansible-lint --fix playbooks/
+```
+
+Run `ansible-lint --help` for the full list of options. Configuration files
+(`.ansible-lint`, `.ansible-lint.yml`, ...), `.ansible-lint-ignore`,
+`# noqa` comments and exit codes work as in the original; see the
+[ansible-lint documentation](https://ansible.readthedocs.io/projects/lint/).
+
+Not supported: custom rules written in Python (`-r` / `rulesdir`). A warning
+is printed and the built-in rules run.
+
+## Tests
+
+```sh
+cargo test
+```
+
+This runs the unit tests and the integration tests in `tests/`. They need no
+Ansible installation:
+
+| Test | What it checks |
+| --- | --- |
+| `tests/yaml_formatter.rs` | the YAML formatter turns each `formatting-before` fixture of ansible-lint into its `formatting-after` file; YAML 1.1/1.2 handling |
+| `tests/yamllint_port.rs` | the yamllint port gives the output stored from yamllint 1.38 for files with known problems |
+| `tests/vault.rs` | native decryption of an Ansible Vault file |
+
+### Comparison with the original
+
+`tests/compat/` has shell scripts that run the original ansible-lint and the
+port on the same input and compare stdout, stderr (filtered), exit codes,
+and the files written by `--fix`. They need a checkout of ansible-lint
+v26.11.1 and a virtualenv with the original installed. See
+[`tests/compat/README.md`](tests/compat/README.md).
+
+## Documentation
+
+- [`docs/porting-notes.md`](docs/porting-notes.md): architecture, design
+  decisions and known differences, for maintainers.
+- [`NOTICE.md`](NOTICE.md): code and data derived from other projects, with
+  their licenses.
+
+## License
+
+GPL-3.0-or-later; see [`COPYING`](COPYING). This is a derived work of
+ansible-lint, yamllint and ansible-core (all GPL-3.0-or-later) and contains
+parts derived from MIT-licensed projects (PyYAML, ruamel.yaml, black,
+jsonschema, ansible-compat) and Apache-2.0 licensed schema files. The
+copyright notices and licenses are in [`NOTICE.md`](NOTICE.md).

@@ -1,0 +1,9 @@
+---
+mode: 0644
+mode2: 0o644
+anchors: &a
+  x: 1
+copy: &a
+  y: 2
+key: "value"
+empty:
