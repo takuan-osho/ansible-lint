@@ -86,6 +86,16 @@ impl Map {
         }
     }
 
+    /// Insert or replace; a new key gets the given position.
+    pub fn insert_at(&mut self, key: &str, key_pos: Option<Pos>, value: Node) {
+        if let Some(v) = self.get_mut(key) {
+            *v = value;
+        } else {
+            self.items
+                .push((Node::at(Value::Str(key.to_string()), key_pos), value));
+        }
+    }
+
     pub fn remove(&mut self, key: &str) -> Option<Node> {
         let idx = self
             .items
@@ -244,6 +254,29 @@ impl Node {
                     .collect();
                 format!("{{{}}}", parts.join(", "))
             }
+        }
+    }
+
+    /// Python `repr()` including the internal `__file__` key that every
+    /// loaded mapping has in the original.
+    pub fn py_repr_internal(&self) -> String {
+        match &self.v {
+            Value::Seq(items) => {
+                let parts: Vec<String> = items.iter().map(|n| n.py_repr_internal()).collect();
+                format!("[{}]", parts.join(", "))
+            }
+            Value::Map(m) => {
+                let mut parts: Vec<String> = m
+                    .items
+                    .iter()
+                    .map(|(k, v)| format!("{}: {}", k.py_repr(), v.py_repr_internal()))
+                    .collect();
+                if let Some(f) = &m.file {
+                    parts.push(format!("'__file__': PosixPath({})", py_str_repr(f)));
+                }
+                format!("{{{}}}", parts.join(", "))
+            }
+            _ => self.py_repr(),
         }
     }
 

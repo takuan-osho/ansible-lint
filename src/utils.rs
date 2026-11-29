@@ -286,15 +286,16 @@ pub fn parse_kv(args: &str, check_raw: bool, pos: Option<Pos>) -> Result<Map, Pa
             if check_raw && !KV_RAW_KEEP.contains(&k.as_str()) {
                 raw_params.push(orig_x.clone());
             } else {
-                options.insert(k.trim(), Node::at(Value::Str(unquote(v.trim())), pos));
+                options.insert_at(k.trim(), pos, Node::at(Value::Str(unquote(v.trim())), pos));
             }
         } else {
             raw_params.push(orig_x.clone());
         }
     }
     if !raw_params.is_empty() {
-        options.insert(
+        options.insert_at(
             "_raw_params",
+            pos,
             Node::at(Value::Str(join_args(&raw_params)), pos),
         );
     }
@@ -946,16 +947,17 @@ pub enum PathKey {
     Index(usize),
 }
 
-/// Walk nested values: yields (key or index, value, path of the parent).
+/// Walk nested values: yields (key or index, value, path of the parent,
+/// position of the key).
 pub fn nested_items_path<'a>(
     data: &'a Node,
     ignored_keys: &[&str],
-) -> Vec<(PathKey, &'a Node, Vec<PathKey>)> {
+) -> Vec<(PathKey, &'a Node, Vec<PathKey>, Option<Pos>)> {
     fn inner<'a>(
         data: &'a Node,
         ignored_keys: &[&str],
         parent_path: &mut Vec<PathKey>,
-        out: &mut Vec<(PathKey, &'a Node, Vec<PathKey>)>,
+        out: &mut Vec<(PathKey, &'a Node, Vec<PathKey>, Option<Pos>)>,
     ) {
         match &data.v {
             Value::Map(m) => {
@@ -966,7 +968,7 @@ pub fn nested_items_path<'a>(
                     {
                         continue;
                     }
-                    out.push((PathKey::Key(ks.clone()), v, parent_path.clone()));
+                    out.push((PathKey::Key(ks.clone()), v, parent_path.clone(), k.pos));
                     if v.is_map() || v.is_seq() {
                         parent_path.push(PathKey::Key(ks));
                         inner(v, &[], parent_path, out);
@@ -976,7 +978,7 @@ pub fn nested_items_path<'a>(
             }
             Value::Seq(items) => {
                 for (i, v) in items.iter().enumerate() {
-                    out.push((PathKey::Index(i), v, parent_path.clone()));
+                    out.push((PathKey::Index(i), v, parent_path.clone(), None));
                     if v.is_map() || v.is_seq() {
                         parent_path.push(PathKey::Index(i));
                         inner(v, &[], parent_path, out);
