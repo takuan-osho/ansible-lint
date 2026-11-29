@@ -778,9 +778,14 @@ impl Ctor {
             fold_pos: Vec::new(),
             comment: None,
         };
-        // an explicit tag other than the default ones keeps the scalar as it is
+        // an explicit tag keeps the scalar as it is, except the standard
+        // tags that ruamel.yaml constructs as normal values (`!!null ""` is
+        // `None`, `!!int "7"` is `7`); `!!str` with a handle stays tagged
         if let Some(t) = &node.explicit_tag {
-            if t.resolved != "!" {
+            const STD: &[&str] = &[TAG_NULL, TAG_BOOL, TAG_INT, TAG_FLOAT];
+            let std = STD.contains(&t.resolved.as_str())
+                || (t.resolved == TAG_STR && t.handle.is_none());
+            if t.resolved != "!" && !std {
                 s.kind = SK::Tagged;
                 s.tag = Some(t.clone());
                 s.text = value.replace('\u{7}', "");
@@ -791,6 +796,12 @@ impl Ctor {
             Some(CSlot::Many(v)) => v.first().filter(|t| t.id == 0).map(|t| t.value.clone()),
             _ => None,
         };
+        if node.tag != TAG_STR && node.tag != TAG_TIMESTAMP {
+            // a constructed value has no quoting (`!!int "7"` is `7`)
+            if [TAG_NULL, TAG_BOOL, TAG_INT, TAG_FLOAT].contains(&node.tag.as_str()) {
+                s.style = None;
+            }
+        }
         match node.tag.as_str() {
             TAG_NULL => {
                 s.kind = SK::Null;
@@ -1118,11 +1129,17 @@ impl<'a> Ser<'a> {
                     },
                 };
                 let detected = resolve_plain(&value, self.v11);
-                let implicit = (
-                    tag.full == detected,
-                    tag.full == TAG_STR,
-                    tag.full.starts_with("tag:yaml.org,2002:"),
-                );
+                let implicit = if s.kind == SK::Tagged && s.tag.is_some() {
+                    // `represent_tagged_scalar` gives a tag that matches no
+                    // resolver, so it is always written
+                    (false, false, false)
+                } else {
+                    (
+                        tag.full == detected,
+                        tag.full == TAG_STR,
+                        tag.full.starts_with("tag:yaml.org,2002:"),
+                    )
+                };
                 self.em.emit(EEv {
                     kind: EK::Scalar {
                         anchor,

@@ -199,6 +199,9 @@ def _trusted():
 
 def _trust(value):
     trusted = _trusted()
+    if isinstance(value, dict) and set(value) == {"__ansible_unsafe__"}:
+        # `!unsafe` text is never templated: keep it untrusted
+        return value["__ansible_unsafe__"]
     if trusted is None:
         return value
     if isinstance(value, str):

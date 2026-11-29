@@ -264,6 +264,27 @@ impl JinjaRule {
     }
 }
 
+/// The variables of a task for the helper. `!unsafe` strings are marked so
+/// that the helper does not trust them as templates.
+fn vars_to_json(n: &Node) -> J {
+    if n.unsafe_tag {
+        if let Some(s) = n.as_str() {
+            return json!({ "__ansible_unsafe__": s });
+        }
+    }
+    match &n.v {
+        Value::Map(m) => {
+            let mut out = serde_json::Map::new();
+            for (k, v) in &m.items {
+                out.insert(k.py_str(), vars_to_json(v));
+            }
+            J::Object(out)
+        }
+        Value::Seq(items) => J::Array(items.iter().map(vars_to_json).collect()),
+        _ => n.to_json(),
+    }
+}
+
 fn possibly_template(s: &str) -> bool {
     s.contains("{{") || s.contains("{%") || s.contains("{#") || s.starts_with("#jinja2:")
 }
@@ -336,9 +357,13 @@ impl Rule for JinjaRule {
         let replies = if request_items.is_empty() {
             Vec::new()
         } else {
+            // the raw task keeps the `!unsafe` marks
             let variables = task
+                .raw
                 .get("vars")
-                .map(|v| v.to_json())
+                .filter(|v| v.is_map())
+                .or_else(|| task.get("vars"))
+                .map(vars_to_json)
                 .unwrap_or_else(|| json!({}));
             let basedir = file
                 .path
