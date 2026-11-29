@@ -216,10 +216,13 @@ fn run(argv: Vec<String>) -> Result<i32, Fatal> {
             "\n",
         );
         output::initialize_logger(options.verbosity as i32);
+        ansible_lint::log_debug!("Options: {}", options.py_repr());
+        ansible_lint::log_debug!("CWD: {}", pyutil::cwd().display());
         release_lock(lock);
         return Ok(0);
     }
     output::initialize_logger(options.verbosity as i32);
+    ansible_lint::log_debug!("Options: {}", options.py_repr());
     ansible_lint::log_debug!("CWD: {}", pyutil::cwd().display());
 
     // application setup
@@ -237,6 +240,8 @@ fn run(argv: Vec<String>) -> Result<i32, Fatal> {
         return Ok(0);
     }
 
+    // `Runtime.__init__` of ansible-compat sets up the logging a second time
+    ansible_lint::log_debug!("Logging initialized to level {}", output::DEBUG);
     match backend.version() {
         Ok(v) => {
             if !ansible_version_supported(&v) {

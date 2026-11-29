@@ -212,6 +212,12 @@ fn level_name(level: i32) -> &'static str {
     }
 }
 
+fn log_debug_now(level: i32) {
+    if log_enabled(DEBUG) {
+        log(DEBUG, &format!("Logging initialized to level {level}"));
+    }
+}
+
 /// Set the log level from the verbosity number and flush pending records.
 pub fn initialize_logger(verbosity: i32) {
     let level = match verbosity {
@@ -223,6 +229,8 @@ pub fn initialize_logger(verbosity: i32) {
     };
     LOG_LEVEL.store(level, Ordering::SeqCst);
     LOG_READY.store(true, Ordering::SeqCst);
+    // the records collected before the setup come after this one
+    log_debug_now(level);
     let pending: Vec<(i32, String)> = std::mem::take(&mut *PENDING.lock().unwrap());
     for (lvl, msg) in pending {
         log(lvl, &msg);

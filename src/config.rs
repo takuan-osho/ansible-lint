@@ -360,6 +360,111 @@ pub fn nodeps() -> bool {
 }
 
 impl Options {
+    /// Python `repr()` of the options dataclass of the original (fields in
+    /// the order of the class). The port keeps no difference between a
+    /// boolean and an integer `quiet`; without a configuration file the
+    /// original keeps the integer of the command line, with one the boolean.
+    pub fn py_repr(&self) -> String {
+        use crate::yaml::value::py_str_repr as s;
+        fn b(v: bool) -> &'static str {
+            if v { "True" } else { "False" }
+        }
+        fn list<T: AsRef<str>>(v: &[T]) -> String {
+            format!("[{}]", v.iter().map(|x| s(x.as_ref())).collect::<Vec<_>>().join(", "))
+        }
+        fn path(p: &str) -> String {
+            format!("PosixPath({})", s(p))
+        }
+        fn paths<T: AsRef<str>>(v: &[T]) -> String {
+            format!("[{}]", v.iter().map(|x| path(x.as_ref())).collect::<Vec<_>>().join(", "))
+        }
+        fn opt(v: &Option<String>, f: fn(&str) -> String) -> String {
+            v.as_deref().map(f).unwrap_or_else(|| "None".into())
+        }
+        fn opt_bool(v: Option<bool>) -> &'static str {
+            v.map(b).unwrap_or("None")
+        }
+        let quiet = if self.quiet > 0 {
+            self.quiet.to_string()
+        } else if self.config_file.is_some() {
+            "False".to_string()
+        } else {
+            "0".to_string()
+        };
+        let node = |n: &Option<Node>| n.as_ref().map(|n| n.py_repr());
+        let fields: Vec<(&str, String)> = vec![
+            ("_skip_ansible_syntax_check", b(self.skip_ansible_syntax_check).into()),
+            ("cache_dir", self.cache_dir.as_ref().map(|p| path(&pyutil::path_str(p))).unwrap_or("None".into())),
+            ("colored", opt_bool(self.colored).into()),
+            ("colored_stderr", opt_bool(self.colored_stderr).into()),
+            ("configured", "True".into()),
+            ("cwd", path(&pyutil::path_str(&self.cwd))),
+            ("display_relative_path", b(self.display_relative_path).into()),
+            ("exclude_paths", list(&self.exclude_paths)),
+            ("format", opt(&self.format, s)),
+            ("lintables", list(&self.lintables)),
+            ("list_rules", b(self.list_rules).into()),
+            ("list_tags", b(self.list_tags).into()),
+            ("write_list", list(self.write_list())),
+            ("write_exclude_list", list(&self.write_exclude_list)),
+            ("quiet", quiet),
+            (
+                "rulesdirs",
+                // the built-in rules are printed as the rules directory of
+                // the original next to ansible-core, as the original does
+                paths(
+                    &self
+                        .rulesdirs
+                        .iter()
+                        .map(|d| {
+                            if d == "<builtin>" {
+                                crate::cli::default_rules_dir()
+                            } else {
+                                d.clone()
+                            }
+                        })
+                        .collect::<Vec<_>>(),
+                ),
+            ),
+            ("skip_list", list(&self.skip_list)),
+            ("tags", list(&self.tags)),
+            ("verbosity", self.verbosity.to_string()),
+            ("warn_list", list(&self.warn_list)),
+            ("mock_filters", "[]".into()),
+            ("mock_modules", list(&self.mock_modules)),
+            ("mock_roles", list(&self.mock_roles)),
+            ("loop_var_prefix", opt(&self.loop_var_prefix, s)),
+            ("only_builtins_allow_collections", list(&self.only_builtins_allow_collections)),
+            ("only_builtins_allow_modules", list(&self.only_builtins_allow_modules)),
+            ("var_naming_pattern", opt(&self.var_naming_pattern, s)),
+            ("offline", b(self.offline).into()),
+            ("project_dir", opt(&self.project_dir, s)),
+            ("extra_vars", node(&self.extra_vars).unwrap_or("None".into())),
+            ("enable_list", list(&self.enable_list)),
+            ("skip_action_validation", b(self.skip_action_validation).into()),
+            ("strict", b(self.strict).into()),
+            ("rules", node(&self.rules).unwrap_or("{}".into())),
+            ("profile", opt(&self.profile, s)),
+            ("task_name_prefix", s(&self.task_name_prefix)),
+            ("sarif_file", opt(&self.sarif_file, path)),
+            ("config_file", opt(&self.config_file, s)),
+            ("generate_ignore", b(self.generate_ignore).into()),
+            ("rulesdir", paths(&self.rulesdir)),
+            ("use_default_rules", b(self.use_default_rules).into()),
+            ("version", b(self.version).into()),
+            ("list_profiles", b(self.list_profiles).into()),
+            ("ignore_file", opt(&self.ignore_file, path)),
+            ("yamllint_file", opt(&self.yamllint_file, path)),
+            ("max_tasks", self.max_tasks.to_string()),
+            ("max_block_depth", self.max_block_depth.to_string()),
+            ("supported_ansible_also", list(&self.supported_ansible_also)),
+        ];
+        format!(
+            "Options({})",
+            fields.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(", ")
+        )
+    }
+
     pub fn write_list(&self) -> &[String] {
         self.write_list.as_deref().unwrap_or(&[])
     }

@@ -11,7 +11,7 @@ pub const HELP: &str = include_str!("../data/help.txt");
 /// The default rules directory that the original prints in `--help`: the
 /// `ansiblelint/rules` directory next to the ansible-core of the Python
 /// that runs Ansible.
-fn default_rules_dir() -> String {
+pub fn default_rules_dir() -> String {
     let environ: std::collections::HashMap<String, String> = std::env::vars().collect();
     let python = crate::pyhelper::find_python(&environ);
     let out = std::process::Command::new(python)
