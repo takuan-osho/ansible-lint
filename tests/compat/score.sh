@@ -155,12 +155,13 @@ part4() {
   report 4 $((c-d)) "$c"
 }
 
-total() {
-  cat "$OUT_DIR"/score_[1234].txt | awk '/^part/ {s+=$3; t+=$5} END {printf "TOTAL: %d / %d = %.3f %%\n", s, t, 100*s/t}'
+total() { # sums the part lines of every score file of OUT_DIR (score_1..4 or score_all)
+  cat "$OUT_DIR"/score_*.txt 2>/dev/null |
+    awk '/^part/ {s+=$3; t+=$5} END {if (t == 0) print "TOTAL: no results"; else printf "TOTAL: %d / %d = %.3f %%\n", s, t, 100*s/t}'
 }
 
 case $PART in
   1) part1;; 2) part2;; 3) part3;; 4) part4;;
   total) total;;
-  all) part1; part2; part3; part4; cat "$OUT_DIR"/score_[1234].txt; total;;
+  all) part1; part2; part3; part4; total;;
 esac

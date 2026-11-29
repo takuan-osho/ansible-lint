@@ -12,8 +12,18 @@
 # the order of the log lines of different files is random in the original.
 # norm FILE: stdout without the random names of the temporary playbooks that
 # the syntax check of a role writes (play<random>.yml).
+# The order of a Python set is random in the original; the port prints a
+# fixed order. Two messages print a set: the mutually exclusive arguments of
+# args[module] and the lists in the invalid --fix value error.
 norm() {
-  sed -E 's#/play[A-Za-z0-9_]+\.yml#/PLAY.yml#g' "$1"
+  sed -E 's#/play[A-Za-z0-9_]+\.yml#/PLAY.yml#g' "$1" |
+    sed "s/{'argv', 'cmd'}/{'cmd', 'argv'}/g"
+}
+
+sort_sets() {
+  perl -pe 's/(Found invalid value\(s\) \()(.*?)(\) for --fix)/$1.join(", ", sort split(m{, }, $2)).$3/e;
+            s/(must be one of: )(.*?)(\. Valid values)/$1.join(", ", sort split(m{, }, $2)).$3/e;
+            s/\{\x27argv\x27, \x27cmd\x27\}/{\x27cmd\x27, \x27argv\x27}/g'
 }
 
 filt() {
@@ -21,6 +31,7 @@ filt() {
     grep -v '^[[:space:]]*$' |
     sed -E 's#/play[A-Za-z0-9_]+\.yml#/PLAY.yml#g' |
     sed 's/ ([0-9.]*s)$//' |
+    sort_sets |
     awk 'intb && /^[ \t]/ {next} {intb=0} /^Traceback/ {intb=1} {print}' |
     awk 'BEGIN {rec=""}
       /^(CRITICAL|ERROR|WARNING|INFO|DEBUG) |^\[DEPRECATION WARNING\]|^\[WARNING\]/ {if (rec != "") print rec; rec=$0; next}
