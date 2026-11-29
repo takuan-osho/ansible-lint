@@ -190,17 +190,23 @@ without a large piece of work:
    order. One of them is the `args[module]` message for mutually exclusive
    arguments, `Module arguments {'cmd', 'argv'} are mutually exclusive`
    (`src/rules/builtin/fqcn.rs`, always `cmd` first); the original may also
-   print `{'argv', 'cmd'}`. The second message of this kind is not
-   identified in this document yet (TODO). Compare such lines with a filter
-   or accept both orders.
-7. **`--fix` with a missing included file.** In `--fix` mode the original
-   crashes with a Python traceback when an included file does not exist. The
-   port continues and finishes the run.
-8. **Raw stderr lines of ansible-core.** Some lines that ansible-core prints
-   to stderr (for example warnings from `ansible-playbook --syntax-check` or
-   from the helper) are not forwarded by the port. Under investigation; see
-   the compatibility reports of the project. The `clicmp.sh` script compares
-   stderr after filtering known noise (Python deprecation warnings).
+   print `{'argv', 'cmd'}`. The second one is the error for invalid `--fix`
+   values, which lists the invalid and the accepted values (the port sorts
+   both lists). `tests/compat/lib.sh` normalizes both before comparing.
+7. **Output of the original that changes from run to run.** The original
+   keeps its files in a Python set, so the order in which it processes them
+   changes with every run. This decides which `schema` error it reports
+   first when a file has several errors, the order of log lines between
+   files, and, in `--fix` mode, which files are already written when it
+   crashes on a missing included file. The port uses one fixed order. In the
+   crash case it also stops with exit code 1 and a traceback-like line, as
+   the original does.
+8. **Messages printed by ansible-core.** The deprecation blocks of
+   ansible-core and the Python warnings that the original prints (for example
+   while it imports a custom module from `library/`) are printed by the port
+   with the same text, collected from the Python helper. Remaining noise
+   that depends on the machine (warnings that name the site-packages path of
+   the original) is filtered by `tests/compat/lib.sh`.
 
 ### Other behaviours worth knowing
 
@@ -219,9 +225,52 @@ without a large piece of work:
 - `tests/compat/` has the scripts that compare the port with the original on
   the same input: CLI cases, `--fix` file trees, formatter, round trip and
   yamllint. They need the original ansible-lint and Ansible; see its README.
+- `tests/compat/score.sh all` gives one compatibility score. Last result
+  (ansible-lint 26.11.1, ansible-core 2.22.0, macOS):
+
+  | Part | Identical / all | Share |
+  | --- | --- | --- |
+  | 1. lint of `examples` and `test/fixtures` (output lines and exit code) | 2,802 / 2,802 | 100.000 % |
+  | 2. lint of a copy of a private playbook repository (whole tree and each playbook) | 4,202 / 4,204 | 99.952 % |
+  | 3. `--fix` file trees (243 fixture cases and 110 private playbook cases) | 352 / 353 | 99.717 % |
+  | 4. CLI cases | 105 / 109 | 96.330 % |
+  | Total | 7,461 / 7,468 | 99.906 % |
+
+  The 7 remaining units are known differences or output of the original
+  that changes from run to run: the order of a Python set in the choice of
+  the first `schema` error (2 lines), the files that the original writes
+  before it crashes in `--fix` of a whole tree (2 cases), `--version`, and
+  custom Python rules (2 cases).
 - Results reported when the code was added: all 50 rules give the same matches
   as the original on 530 example and fixture files of the ansible-lint
   repository; `--fix` gives the same files, output, exit code and log lines
   on the 32 files that have an expected `*.transformed.yml`; round trip and
   formatting are identical on 656 YAML files; yamllint output is identical on
   those files with three configurations.
+
+## Performance
+
+`tests/bench/bench.sh` measures the wall time of the original and the port
+(median of 5 runs, the same cache state for both). Last result on a 10-core
+macOS machine, ansible-core 2.22.0:
+
+| Workload | Original | Port | Speed-up |
+| --- | --- | --- | --- |
+| `examples` + `test/fixtures` (about 500 files) | 21.7 s | 6.5 s | 3.36× |
+| one playbook | 1.60 s | 0.75 s | 2.13× |
+| a roles directory | 4.63 s | 1.62 s | 2.87× |
+| `--fix` on a copy of `examples/playbooks` | 18.3 s | 5.5 s | 3.32× |
+| `-L` | 0.93 s | 0.22 s | 4.23× |
+| `--version` | 0.27 s | 0.03 s | 8.65× |
+| a private playbook repository (whole tree) | 112.2 s | 41.7 s | 2.69× |
+
+Where the time goes now: most of the remaining time is ansible-core
+(`ansible-playbook --syntax-check`, reached through the fork server, and the
+helper). The Rust part (loading, yamllint, rules) is small. Things that
+mattered:
+
+- the fork server for syntax checks (one ansible-core import per run),
+- reading `--version` without starting `ansible`,
+- caching compiled glob patterns and the current directory: the kind table
+  is matched against every path, which was single-threaded hot work on trees
+  with many files.

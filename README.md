@@ -16,8 +16,11 @@ The port is almost complete.
   md, ...), profiles, config files, `noqa`/skip comments and `--fix` are
   ported. YAML is loaded, linted (yamllint) and formatted (ruamel.yaml style)
   natively.
-- Goals: at least 99.9 % compatibility with the original on the test corpora,
-  and at least 10 % faster.
+- Compatibility with the original: 99.906 % of 7,468 compared units (output
+  lines, exit codes, `--fix` file trees, CLI cases) are identical; see
+  [Verification](docs/porting-notes.md#verification).
+- Speed: 2.1 to 8.7 times faster than the original, depending on the
+  workload; see [Performance](docs/porting-notes.md#performance).
 - Parts that still call Python and Ansible are behind one trait
   (`AnsibleBackend`) so that they can be replaced by Rust later.
 
