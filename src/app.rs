@@ -310,6 +310,29 @@ impl<'a> App<'a> {
                 idx += 1;
             }
         }
+        if crate::output::log_enabled(crate::output::DEBUG) {
+            // a Python dict keeps the position of the first insertion
+            let mut seen: Vec<&str> = Vec::new();
+            for profile in PROFILES.iter() {
+                for rule in &profile.rules {
+                    if !seen.contains(&rule.name.as_str()) {
+                        seen.push(rule.name.as_str());
+                    }
+                }
+            }
+            let items: Vec<String> = seen
+                .iter()
+                .map(|name| {
+                    let (o, p) = &rule_order[*name];
+                    format!(
+                        "{}: ({o}, {})",
+                        crate::yaml::value::py_str_repr(name),
+                        crate::yaml::value::py_str_repr(p)
+                    )
+                })
+                .collect();
+            crate::log_debug!("Determined rule-profile order: {{{}}}", items.join(", "));
+        }
         let mut failed_profiles: BTreeSet<String> = BTreeSet::new();
         for ts in summary.tag_stats.iter_mut() {
             if let Some((o, p)) = rule_order.get(&ts.tag) {
