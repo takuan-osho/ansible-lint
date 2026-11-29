@@ -370,7 +370,15 @@ impl Rule for VariableNamingRule {
     fn matchyaml(&self, file: &Arc<Lintable>, ctx: &Ctx) -> Vec<MatchError> {
         let data = file.data();
         if file.kind == "vars" && data.as_ref().map(|d| d.truthy()).unwrap_or(false) {
-            let data = data.unwrap();
+            // `parse_yaml_from_file`: a vault file is decrypted here
+            let data = match crate::vault::load_yaml_file(&file.path) {
+                Ok(Some(d)) => Arc::new(d),
+                Ok(None) => data.unwrap(),
+                Err(e) => {
+                    ctx.raise(e);
+                    return vec![];
+                }
+            };
             let Some(m) = data.as_map() else {
                 ctx.raise(format!(
                     "Content if vars file {} is not a dictionary.",

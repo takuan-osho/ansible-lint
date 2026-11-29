@@ -337,6 +337,10 @@ impl CliBackend {
         if let Some(site) = site {
             if !self.config.collections_paths.contains(&site) {
                 self.config.collections_paths.push(site);
+                crate::log_info!(
+                    "Collection paths was patched to include extra directories {}",
+                    self.config.collections_paths.join(",")
+                );
             }
         }
     }

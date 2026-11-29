@@ -411,7 +411,18 @@ impl Rule for JinjaRule {
             return default_matchyaml(self, file, ctx);
         }
         let mut results = Vec::new();
-        let Some(data) = file.data() else { return results };
+        // `parse_yaml_from_file`: a vault file is decrypted here
+        let data = match crate::vault::load_yaml_file(&file.path) {
+            Ok(Some(d)) => Arc::new(d),
+            Ok(None) => match file.data() {
+                Some(d) => d,
+                None => return results,
+            },
+            Err(e) => {
+                ctx.raise(e);
+                return results;
+            }
+        };
         if !matches!(data.v, Value::Map(_)) {
             return results;
         }

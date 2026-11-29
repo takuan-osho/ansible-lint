@@ -14,6 +14,7 @@ pub mod file_utils;
 pub mod skip_utils;
 pub mod transformer;
 pub mod utils;
+pub mod vault;
 pub mod ansible;
 pub mod app;
 pub mod errors;

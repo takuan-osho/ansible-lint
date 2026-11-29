@@ -415,12 +415,13 @@ pub fn get_config(arguments: &[String]) -> Result<Options, Fatal> {
     for arg in arguments.iter_mut() {
         if arg.starts_with("--write") {
             *arg = arg.replace("--write", "--fix");
-            crate::log_warning!("Replaced deprecated '--write' option with '--fix', change you call to avoid future regressions when we remove old option.");
+            // logging is not configured yet: the original prints the bare text
+            eprintln!("Replaced deprecated '--write' option with '--fix', change you call to avoid future regressions when we remove old option.");
         }
         if arg == "-p" || arg == "--parseable" {
             let old = arg.clone();
             *arg = "--format=pep8".to_string();
-            crate::log_warning!("Deprecated `{old}` cli option replaced with current `{arg}` option. This alias will be removed in a future release.");
+            eprintln!("Deprecated `{old}` cli option replaced with current `{arg}` option. This alias will be removed in a future release.");
         }
     }
     let mut options = parse_args(&arguments)?;

@@ -213,11 +213,6 @@ fn run(argv: Vec<String>) -> Result<i32, Fatal> {
     output::initialize_logger(options.verbosity as i32);
     ansible_lint::log_debug!("CWD: {}", pyutil::cwd().display());
 
-    if options.list_profiles {
-        display_markdown(&app::profiles_as_md());
-        return Ok(0);
-    }
-
     // application setup
     if let Some(profile) = &options.profile {
         if let Some(p) = config::get_profile(profile) {
@@ -256,7 +251,7 @@ fn run(argv: Vec<String>) -> Result<i32, Fatal> {
                 if !backend.config().default_module_path.contains(&p) {
                     backend.config_mut().default_module_path.push(p);
                     let paths = backend.config().default_module_path.clone();
-                    backend.update_env("ANSIBLE_LIBRARY", &paths);
+                    backend.set_env("ANSIBLE_LIBRARY", &paths.join(":"));
                 }
             }
             if ansible_lint::mockings::has_plain_role_mocks(&options) {
@@ -264,7 +259,7 @@ fn run(argv: Vec<String>) -> Result<i32, Fatal> {
                 if !backend.config().default_roles_path.contains(&p) {
                     backend.config_mut().default_roles_path.insert(0, p);
                     let paths = backend.config().default_roles_path.clone();
-                    backend.update_env("ANSIBLE_ROLES_PATH", &paths);
+                    backend.set_env("ANSIBLE_ROLES_PATH", &paths.join(":"));
                 }
             }
         }
@@ -280,6 +275,23 @@ fn run(argv: Vec<String>) -> Result<i32, Fatal> {
         backend.finalize_env();
     }
 
+    if listing {
+        // the original prepares the environment before it lists anything
+        if let Err(e) = backend.prepare_environment(options.offline, options.verbosity) {
+            return Err(Fatal::runtime(e));
+        }
+    }
+    if options.list_profiles {
+        display_markdown(&app::profiles_as_md());
+        return Ok(0);
+    }
+    for dir in &options.rulesdirs {
+        if dir != "<builtin>" && Path::new(dir).is_dir() {
+            ansible_lint::log_warning!(
+                "Custom rules in {dir} are not loaded: this implementation cannot run rules written in Python."
+            );
+        }
+    }
     let collection = rules::RulesCollection::new(&options, rules::builtin::all_rules());
     if options.list_rules {
         print_out(&app::rules_as_str(&collection), "\n");
