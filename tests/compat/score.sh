@@ -73,23 +73,23 @@ part1() {
   set -- $r; report 1 "$1" "$2"
 }
 
-prep_pbcopy() { # fresh copy of the playbooks in $WORK_DIR/pbcopy_$PART
-  rm -rf "$WORK_DIR/pbcopy_$PART"; mkdir -p "$WORK_DIR/pbcopy_$PART"
+prep_real() { # fresh copy of the playbooks in $WORK_DIR/real_$PART
+  rm -rf "$WORK_DIR/real_$PART"; mkdir -p "$WORK_DIR/real_$PART"
   rsync -a --exclude=ansible.cfg --exclude='*hosts*' --exclude='inventory*' \
     $PLAYBOOK_EXCLUDES \
-    "$PLAYBOOKS/" "$WORK_DIR/pbcopy_$PART/"
+    "$PLAYBOOKS/" "$WORK_DIR/real_$PART/"
   printf '[all]\nlocalhost ansible_connection=local\n' > "$WORK_DIR/inventory_$PART.ini"
   export ANSIBLE_INVENTORY=$WORK_DIR/inventory_$PART.ini
 }
 
 part2() {
   [ -n "$PLAYBOOKS" ] || { echo "part 2: skipped (PLAYBOOKS not set)"; return; }
-  prep_pbcopy
+  prep_real
   : > "$OUT_DIR/p2.units"
-  unit_run pbcopy_all "$WORK_DIR/pbcopy_$PART" --offline -f pep8 . >> "$OUT_DIR/p2.units"
-  for f in $(cd "$WORK_DIR/pbcopy_$PART" && ls | grep -E '\.ya?ml$'); do
-    prep_pbcopy
-    unit_run "pbcopy_$f" "$WORK_DIR/pbcopy_$PART" --offline -f pep8 "$f" >> "$OUT_DIR/p2.units"
+  unit_run real_all "$WORK_DIR/real_$PART" --offline -f pep8 . >> "$OUT_DIR/p2.units"
+  for f in $(cd "$WORK_DIR/real_$PART" && ls | grep -E '\.ya?ml$'); do
+    prep_real
+    unit_run "real_$f" "$WORK_DIR/real_$PART" --offline -f pep8 "$f" >> "$OUT_DIR/p2.units"
   done
   r=$(sum_units < "$OUT_DIR/p2.units"); set -- $r; report 2 "$1" "$2"
 }
@@ -98,31 +98,38 @@ part2() {
 fix_case() { # n args...
   n=$1; shift
   o=$OUT_DIR/pfix; mkdir -p "$o"
-  prep_pbcopy; cp -R "$WORK_DIR/pbcopy_$PART" "$WORK_DIR/pbcopy_${PART}_old"
-  (cd "$WORK_DIR/pbcopy_${PART}_old" && ansible-lint "$@" > "$o/$n.old.out" 2> "$o/$n.old.err"; echo "rc=$?" >> "$o/$n.old.out")
-  prep_pbcopy
-  (cd "$WORK_DIR/pbcopy_$PART" && "$NEW" "$@" > "$o/$n.new.out" 2> "$o/$n.new.err"; echo "rc=$?" >> "$o/$n.new.out")
+  d=$WORK_DIR/real_$PART
+  prep_real
+  (cd "$d" && ansible-lint "$@" > "$o/$n.old.out" 2> "$o/$n.old.err"; echo "rc=$?" >> "$o/$n.old.out")
+  rm -rf "${d}_old"; cp -R "$d" "${d}_old"
+  prep_real
+  (cd "$d" && "$NEW" "$@" > "$o/$n.new.out" 2> "$o/$n.new.err"; echo "rc=$?" >> "$o/$n.new.out")
   st=""
-  diff -rq -x .cache "$WORK_DIR/pbcopy_${PART}_old" "$WORK_DIR/pbcopy_$PART" > "$o/$n.tree" 2>&1 || st="$st TREE"
-  cmp -s "$o/$n.old.out" "$o/$n.new.out" || st="$st STDOUT"
-  filter_err "$o/$n.old.err" | grep '^ERROR\|^WARNING' | sort > "$o/$n.old.log"
-  filter_err "$o/$n.new.err" | grep '^ERROR\|^WARNING' | sort > "$o/$n.new.log"
+  diff -rq -x .cache "${d}_old" "$d" > "$o/$n.tree" 2>&1 || st="$st TREE"
+  norm "$o/$n.old.out" > "$o/$n.old.nout"; norm "$o/$n.new.out" > "$o/$n.new.nout"
+  cmp -s "$o/$n.old.nout" "$o/$n.new.nout" || st="$st STDOUT"
+  filt "$o/$n.old.err" > "$o/$n.old.log"
+  filt "$o/$n.new.err" > "$o/$n.new.log"
   cmp -s "$o/$n.old.log" "$o/$n.new.log" || st="$st LOG"
   [ -z "$st" ] || echo "DIFF$st: [pfix $n] $*"
+  [ -z "$st" ] || { mkdir -p "$o/$n.trees"; rm -rf "$o/$n.trees/old" "$o/$n.trees/new"; cp -R "${d}_old" "$o/$n.trees/old"; cp -R "$d" "$o/$n.trees/new"; }
   [ -z "$st" ]
 }
 
 part3() {
-  out=$(sh "$HERE/fixtree.sh" "$CASES/ftcases1.txt" 2>&1)
-  echo "$out" | tee "$OUT_DIR/p3.fixtree.txt" | grep '^DIFF'
-  last=$(echo "$out" | tail -1)
-  n=$(echo "$last" | sed 's/cases \([0-9]*\), different \([0-9]*\)/\1/')
-  d=$(echo "$last" | sed 's/cases \([0-9]*\), different \([0-9]*\)/\2/')
-  tn=$n; td=$d
+  # PFIX_ONLY=1: only the --fix cases on the playbook copy
+  tn=0; td=0
+  if [ -z "$PFIX_ONLY" ]; then
+    out=$(sh "$HERE/fixtree.sh" "$CASES/ftcases1.txt" 2>&1)
+    echo "$out" | tee "$OUT_DIR/p3.fixtree.txt" | grep '^DIFF'
+    last=$(echo "$out" | tail -1)
+    tn=$(echo "$last" | sed 's/cases \([0-9]*\), different \([0-9]*\)/\1/')
+    td=$(echo "$last" | sed 's/cases \([0-9]*\), different \([0-9]*\)/\2/')
+  fi
   if [ -n "$PLAYBOOKS" ]; then
     : > "$OUT_DIR/p3.pfix.txt"
-    prep_pbcopy
-    for f in $(cd "$WORK_DIR/pbcopy_$PART" && ls | grep -E '\.ya?ml$'); do
+    prep_real
+    for f in $(cd "$WORK_DIR/real_$PART" && ls | grep -E '\.ya?ml$'); do
       tn=$((tn+1))
       fix_case "$f" --offline -f pep8 --fix "$f" >> "$OUT_DIR/p3.pfix.txt" || td=$((td+1))
     done
