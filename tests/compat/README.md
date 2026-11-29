@@ -17,6 +17,7 @@ export ORIG=...      # the original checkout
 export OUT_DIR=...   # results
 export WORK_DIR=...  # scratch space
 export PLAYBOOKS=... # copy of real playbooks: no ansible.cfg, no inventory, no secrets (optional)
+export PLAYBOOK_EXCLUDES="--exclude=path/with/secret.yml" # extra rsync options for the copy (optional)
 export CASES=...     # directory with ftcases1.txt and cases1.txt (default $TOOLS/w)
 tests/compat/score.sh all      # or 1, 2, 3, 4; `total` adds the files of the parts
 ```
