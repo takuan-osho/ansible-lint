@@ -274,7 +274,9 @@ fn run(argv: Vec<String>) -> Result<i32, Fatal> {
             cfg.collections_paths.retain(|p| *p != target);
             cfg.collections_paths.insert(0, target);
         }
-        backend.prepare_ansible_paths();
+        if let Err(e) = backend.prepare_environment(options.offline, options.verbosity) {
+            return Err(Fatal::runtime(e));
+        }
         backend.finalize_env();
     }
 

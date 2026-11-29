@@ -154,9 +154,42 @@ impl Rule for NameRule {
                 .data(data)
                 .build()];
         };
+        let results = self.check_name(name, file, Some(data), ctx);
         // `name[unique]` needs the `__line__` key of tasks, which is never
-        // set with ansible-core 2.19+, so it never reports there.
-        self.check_name(name, file, Some(data), ctx)
+        // set with ansible-core 2.19+, so it never reports there. The walk
+        // over the tasks still fails on entries that are not mappings.
+        for section in ["pre_tasks", "tasks", "post_tasks", "handlers"] {
+            let Some(tasks) = data.get(section).filter(|t| t.truthy()) else {
+                continue;
+            };
+            match &tasks.v {
+                Value::Seq(items) => {
+                    for t in items {
+                        if !t.is_map() {
+                            let ty = match &t.v {
+                                Value::Null => "NoneType",
+                                Value::Str(_) => "str",
+                                Value::Seq(_) => "list",
+                                Value::Int(_) => "int",
+                                Value::Bool(_) => "bool",
+                                _ => "object",
+                            };
+                            ctx.raise(format!("'{ty}' object has no attribute 'get'"));
+                            return vec![];
+                        }
+                    }
+                }
+                Value::Map(_) | Value::Str(_) => {
+                    ctx.raise("'str' object has no attribute 'get'");
+                    return vec![];
+                }
+                _ => {
+                    ctx.raise("object is not iterable");
+                    return vec![];
+                }
+            }
+        }
+        results
     }
     fn has_matchtask(&self) -> bool {
         true

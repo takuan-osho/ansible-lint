@@ -248,6 +248,9 @@ pub struct CliBackend {
     pub cache_dir: Option<PathBuf>,
     pub isolated: bool,
     environ: HashMap<String, String>,
+    /// The environment at start. The original resolves plugins in its own
+    /// process, which never sees the variables it sets for child commands.
+    base_environ: HashMap<String, String>,
     config: AnsibleConfig,
     version: OnceLock<Result<String, String>>,
     version_output: OnceLock<CommandOutput>,
@@ -286,7 +289,9 @@ impl CliBackend {
             .entry("PYTHONWARNINGS".to_string())
             .or_insert_with(|| "ignore:Blowfish has been deprecated".to_string());
         let config = AnsibleConfig::load(&environ);
+        let base_environ = environ.clone();
         CliBackend {
+            base_environ,
             project_dir: project_dir.to_path_buf(),
             cache_dir,
             isolated,
@@ -350,6 +355,188 @@ impl CliBackend {
             .insert("ANSIBLE_VERBOSE_TO_STDERR".to_string(), "True".to_string());
         self.environ
             .insert("ANSIBLE_COLLECTIONS_PATH".to_string(), unique.join(":"));
+    }
+
+    /// Make dependencies available (ansible-compat `prepare_environment`).
+    ///
+    /// Requirements files are installed with `ansible-galaxy` unless
+    /// `offline` is set. The local collection or role is then installed
+    /// into the cache directory.
+    pub fn prepare_environment(&mut self, offline: bool, verbosity: i64) -> Result<(), String> {
+        self.prepare_ansible_paths();
+        let cache = self
+            .cache_dir
+            .clone()
+            .unwrap_or_else(|| PathBuf::from(pyutil::expanduser("~/.ansible")));
+        let verbose_flag = if verbosity > 0 {
+            Some(format!("-{}", "v".repeat(verbosity as usize)))
+        } else {
+            None
+        };
+        for req_file in [
+            "requirements.yml",
+            "roles/requirements.yml",
+            "collections/requirements.yml",
+            "tests/requirements.yml",
+            "tests/integration/requirements.yml",
+            "tests/unit/requirements.yml",
+        ] {
+            let path = self.project_dir.join(req_file);
+            if !path.exists() {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else { continue };
+            let Ok(Some(data)) = crate::yaml::load(&text, None) else { continue };
+            let p = path.to_string_lossy().into_owned();
+            if data.is_seq() || data.get("roles").is_some() {
+                if offline {
+                    crate::log_warning!(
+                        "Skipped installing old role dependencies due to running in offline mode."
+                    );
+                } else {
+                    let roles = format!("{}/roles", cache.display());
+                    let mut cmd = vec!["ansible-galaxy", "role", "install", "-r", p.as_str()];
+                    if let Some(v) = &verbose_flag {
+                        cmd.push(v);
+                    }
+                    cmd.push("--roles-path");
+                    cmd.push(&roles);
+                    crate::log_info!("Running {}", cmd.join(" "));
+                    let out = self.run(&cmd, &[]);
+                    if out.rc != 0 {
+                        crate::log_error!("{}", out.stderr);
+                        return Err(format!("Command {} failed", cmd.join(" ")));
+                    }
+                }
+            }
+            if let Some(cols) = data.get("collections").filter(|c| !c.is_null()) {
+                let mut cmd = vec!["ansible-galaxy", "collection", "install"];
+                if let Some(v) = &verbose_flag {
+                    cmd.push(v);
+                }
+                let has_git = cols
+                    .as_seq()
+                    .map(|s| s.iter().any(|c| c.get("type").and_then(|t| t.as_str()) == Some("git")))
+                    .unwrap_or(false);
+                if has_git {
+                    crate::log_info!("Adding '--pre' to ansible-galaxy collection install because we detected one collection being sourced from git.");
+                    cmd.push("--pre");
+                }
+                if offline {
+                    crate::log_warning!(
+                        "Skipped installing collection dependencies due to running in offline mode."
+                    );
+                } else {
+                    cmd.push("-r");
+                    cmd.push(&p);
+                    crate::log_info!("Running {}", cmd.join(" "));
+                    let out = self.run(&cmd, &[]);
+                    if out.rc != 0 {
+                        crate::log_error!("{}", out.stderr);
+                        return Err(format!("Command {} failed", cmd.join(" ")));
+                    }
+                }
+            }
+        }
+        if offline {
+            return Ok(());
+        }
+        let destination = cache.join("collections");
+        let dest_s = destination.to_string_lossy().into_owned();
+        let install_collection = |this: &Self, spec: &str, force: bool| -> Result<(), String> {
+            let mut cmd = vec!["ansible-galaxy", "collection", "install", "-vvv"];
+            if force {
+                cmd.push("--force");
+            }
+            cmd.push(spec);
+            let mut cpaths = this.config.collections_paths.clone();
+            if !cpaths.contains(&dest_s) {
+                cpaths.insert(0, dest_s.clone());
+            }
+            let joined = cpaths.join(":");
+            crate::log_info!("Running from {} : {}", pyutil::cwd().display(), cmd.join(" "));
+            let out = this.run(&cmd, &[("ANSIBLE_COLLECTIONS_PATH", joined.as_str())]);
+            if out.rc != 0 {
+                let msg = format!(
+                    "Command {}, returned {} code:\n{}\n{}",
+                    cmd.join(" "),
+                    out.rc,
+                    out.stdout,
+                    out.stderr
+                );
+                crate::log_error!("{msg}");
+                return Err(msg);
+            }
+            Ok(())
+        };
+        let galaxy = self.project_dir.join("galaxy.yml");
+        if galaxy.exists() {
+            if let Ok(Some(data)) = std::fs::read_to_string(&galaxy)
+                .map_err(|e| e.to_string())
+                .and_then(|t| crate::yaml::load(&t, None).map_err(|e| e.to_string()))
+            {
+                if let Some(deps) = data.get("dependencies").and_then(|d| d.as_map()) {
+                    for (name, version) in deps.iter() {
+                        let sep = if name.contains("://") || name.starts_with("git+") { "," } else { ":" };
+                        crate::log_info!(
+                            "Provisioning collection {name}:{} from galaxy.yml",
+                            version.py_str()
+                        );
+                        install_collection(self, &format!("{name}{sep}{}", version.py_str()), false)?;
+                    }
+                }
+            }
+            let project = self.project_dir.to_string_lossy().into_owned();
+            install_collection(self, &project, true)?;
+        } else {
+            // a standalone role: link it under its full name
+            let meta = ["meta/main.yml", "meta/main.yaml"]
+                .iter()
+                .map(|m| self.project_dir.join(m))
+                .find(|p| p.exists());
+            if let Some(meta) = meta {
+                let info = std::fs::read_to_string(&meta)
+                    .ok()
+                    .and_then(|t| crate::yaml::load(&t, None).ok().flatten())
+                    .and_then(|d| d.get("galaxy_info").cloned());
+                let get = |k: &str| {
+                    info.as_ref()
+                        .and_then(|i| i.get(k))
+                        .and_then(|v| v.as_str())
+                        .map(String::from)
+                };
+                let dir_name = pyutil::resolve(&self.project_dir)
+                    .file_name()
+                    .map(|n| n.to_string_lossy().into_owned())
+                    .unwrap_or_default();
+                let role_name = get("role_name").unwrap_or_else(|| {
+                    dir_name
+                        .strip_prefix("ansible-role-")
+                        .unwrap_or(&dir_name)
+                        .to_string()
+                });
+                let namespace = get("namespace").or_else(|| get("author"));
+                let fqrn = match namespace {
+                    Some(ns) if !ns.is_empty() && !ns.contains(' ') => format!("{ns}.{role_name}"),
+                    _ => role_name,
+                };
+                let roles = cache.join("roles");
+                let _ = std::fs::create_dir_all(&roles);
+                let link = roles.join(&fqrn);
+                let target = PathBuf::from(pyutil::abspath(&self.project_dir.to_string_lossy()));
+                let current = std::fs::read_link(&link).ok();
+                if !link.exists() || current.as_ref() != Some(&target) {
+                    let _ = std::fs::remove_file(&link);
+                    #[cfg(unix)]
+                    let _ = std::os::unix::fs::symlink(&target, &link);
+                }
+                crate::log_info!(
+                    "Using {} symlink to current repository in order to enable Ansible to find the role using its expected full name.",
+                    link.display()
+                );
+            }
+        }
+        Ok(())
     }
 
     pub fn set_env(&mut self, key: &str, value: &str) {
@@ -568,7 +755,7 @@ impl AnsibleBackend for CliBackend {
 
     fn helper_request(&self, req: &serde_json::Value) -> Result<serde_json::Value, String> {
         self.helper
-            .request(&self.environ, &self.config.collections_paths, req)
+            .request(&self.base_environ, &self.config.collections_paths, req)
     }
 
     fn environ(&self) -> &HashMap<String, String> {
