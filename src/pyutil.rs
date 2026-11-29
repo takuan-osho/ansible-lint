@@ -94,8 +94,12 @@ pub fn normpath(path: &str) -> String {
     }
 }
 
+/// The current directory. It is read once: the program never changes it,
+/// and asking the OS for every path was a hot spot on large trees.
 pub fn cwd() -> PathBuf {
-    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/"))
+    static CWD: once_cell::sync::OnceCell<PathBuf> = once_cell::sync::OnceCell::new();
+    CWD.get_or_init(|| std::env::current_dir().unwrap_or_else(|_| PathBuf::from("/")))
+        .clone()
 }
 
 /// `os.path.abspath` (lexical, relative to the current directory).

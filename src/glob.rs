@@ -143,8 +143,17 @@ fn glob_to_regex(pattern: &str) -> Option<Regex> {
 }
 
 /// wcmatch `PurePath(path).globmatch(pattern, GLOBSTAR | BRACE | DOTGLOB)`.
-pub fn globmatch(path: &str, pattern: &str) -> bool {
-    let path = path.trim_end_matches('/');
+/// Compiled forms of a pattern (one regex per brace expansion), cached:
+/// the kind table is matched against every path of a run.
+static GLOB_CACHE: once_cell::sync::Lazy<
+    std::sync::RwLock<std::collections::HashMap<String, std::sync::Arc<Vec<Regex>>>>,
+> = once_cell::sync::Lazy::new(|| std::sync::RwLock::new(std::collections::HashMap::new()));
+
+fn compiled(pattern: &str) -> std::sync::Arc<Vec<Regex>> {
+    if let Some(v) = GLOB_CACHE.read().unwrap().get(pattern) {
+        return v.clone();
+    }
+    let mut out = Vec::new();
     for pat in brace_expand(pattern) {
         // A pattern with a trailing slash only matches directories. A pure
         // path never has one, so it never matches (verified with wcmatch).
@@ -152,12 +161,20 @@ pub fn globmatch(path: &str, pattern: &str) -> bool {
             continue;
         }
         if let Some(re) = glob_to_regex(&pat) {
-            if re.is_match(path) {
-                return true;
-            }
+            out.push(re);
         }
     }
-    false
+    let v = std::sync::Arc::new(out);
+    GLOB_CACHE
+        .write()
+        .unwrap()
+        .insert(pattern.to_string(), v.clone());
+    v
+}
+
+pub fn globmatch(path: &str, pattern: &str) -> bool {
+    let path = path.trim_end_matches('/');
+    compiled(pattern).iter().any(|re| re.is_match(path))
 }
 
 /// Python `fnmatch.fnmatchcase`: `*` also matches `/`.
