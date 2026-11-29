@@ -338,7 +338,12 @@ pub fn default_matchtasks<R: Rule + ?Sized>(
             }
         }
         let task = task.clone();
-        match rule.matchtask(&task, file, ctx) {
+        let outcome = rule.matchtask(&task, file, ctx);
+        if ctx.exception.borrow().is_some() {
+            // an exception of `matchtask` ends the whole entry point
+            return vec![];
+        }
+        match outcome {
             TaskMatch::None => {}
             TaskMatch::Many(ms) => {
                 for mut m in ms {
