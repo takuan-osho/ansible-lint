@@ -8,6 +8,29 @@ use std::path::Path;
 
 pub const HELP: &str = include_str!("../data/help.txt");
 
+/// The default rules directory that the original prints in `--help`: the
+/// `ansiblelint/rules` directory next to the ansible-core of the Python
+/// that runs Ansible.
+fn default_rules_dir() -> String {
+    let environ: std::collections::HashMap<String, String> = std::env::vars().collect();
+    let python = crate::pyhelper::find_python(&environ);
+    let out = std::process::Command::new(python)
+        .args(["-c", "import sysconfig; print(sysconfig.get_paths()['purelib'])"])
+        .output();
+    match out {
+        Ok(o) if o.status.success() => {
+            let purelib = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            format!("{purelib}/ansiblelint/rules")
+        }
+        _ => "ansiblelint/rules".to_string(),
+    }
+}
+
+/// The text of `--help`.
+pub fn help_text() -> String {
+    HELP.replace("@RULES_DIR@", &default_rules_dir())
+}
+
 const FORMATS: &[&str] = &[
     "brief",
     "full",
@@ -124,7 +147,7 @@ fn apply(state: &mut State, opt: &Opt, values: Vec<String>, explicit_none: bool)
     let first = values.first().cloned();
     match name {
         "--help" => {
-            print!("{HELP}");
+            print!("{}", help_text());
             return Err(Fatal::exit(0));
         }
         "--list-profiles" | "--list-rules" | "--list-tags" => {

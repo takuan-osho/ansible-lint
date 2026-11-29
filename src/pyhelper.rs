@@ -41,7 +41,7 @@ pub struct Handle {
 
 /// Python interpreter that has ansible-core: the one named in the first
 /// line of the `ansible` command.
-fn find_python(environ: &HashMap<String, String>) -> String {
+pub(crate) fn find_python(environ: &HashMap<String, String>) -> String {
     let path_var = environ.get("PATH").cloned().unwrap_or_default();
     for dir in path_var.split(':').filter(|d| !d.is_empty()) {
         let cand = Path::new(dir).join("ansible");
