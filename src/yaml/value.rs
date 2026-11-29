@@ -491,6 +491,7 @@ fn cerr(problem: &str, mark: Mark) -> YamlError {
         problem: problem.to_string(),
         problem_mark: mark,
         kind: "constructor",
+        py_problem: None,
     }
 }
 
@@ -695,6 +696,7 @@ impl<'a> Constructor<'a> {
                                             .into(),
                                         problem_mark: sub.start,
                                         kind: "constructor",
+                                        py_problem: None,
                                     })
                                 }
                             }
@@ -713,6 +715,7 @@ impl<'a> Constructor<'a> {
                                     .into(),
                             problem_mark: v.start,
                             kind: "constructor",
+                            py_problem: None,
                         })
                     }
                 }
@@ -761,6 +764,7 @@ pub fn load_safe(text: &str) -> Result<Option<Node>, YamlError> {
             problem: "but found another document".into(),
             problem_mark: docs[1].start,
             kind: "composer",
+            py_problem: None,
         });
     }
     let Some(doc) = docs.first() else {

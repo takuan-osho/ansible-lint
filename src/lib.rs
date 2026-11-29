@@ -22,3 +22,4 @@ pub mod rules;
 pub mod runner;
 pub mod mockings;
 pub mod pyhelper;
+pub mod yamllint;

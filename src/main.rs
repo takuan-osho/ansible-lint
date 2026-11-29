@@ -291,9 +291,12 @@ fn run(argv: Vec<String>) -> Result<i32, Fatal> {
         return Ok(0);
     }
 
+    let yamllint_config =
+        ansible_lint::yamllint::YamlLintConfig::load(options.yamllint_file.as_deref());
     let env = LintEnv {
         options: &options,
         ansible: &backend,
+        yamllint: &yamllint_config,
     };
     let mut result = get_matches(&collection, &env)?;
     let mut mark_as_success = true;
@@ -329,6 +332,14 @@ fn run(argv: Vec<String>) -> Result<i32, Fatal> {
         names.sort();
         for n in names {
             eprintln!("FILE {n}");
+        }
+    }
+    if !yamllint_config.incompatible.is_empty() {
+        if options.write_list().is_empty() {
+            ansible_lint::log_warning!("{}", yamllint_config.incompatible);
+        } else {
+            ansible_lint::log_error!("{}", yamllint_config.incompatible);
+            return Err(Fatal::exit(config::RC_INVALID_CONFIG));
         }
     }
     let application = App::new(&options);

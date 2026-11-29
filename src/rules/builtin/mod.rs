@@ -12,6 +12,7 @@ mod simple;
 mod tasks2;
 mod tasks3;
 mod var_naming;
+mod yaml_rule;
 mod syntax_check;
 
 macro_rules! leak {
@@ -65,6 +66,7 @@ static RULES: Lazy<Vec<&'static dyn Rule>> = Lazy::new(|| {
         leak!(event_query::EventQueryRule),
         leak!(fqcn::FQCNBuiltinsRule::new()),
         leak!(fqcn::ArgsRule),
+        leak!(yaml_rule::YamllintRule),
         leak!(meta::GalaxyVersionIncorrectRule),
         leak!(meta::CheckRequiresAnsibleVersion),
         leak!(meta::RoleArgumentSpec),

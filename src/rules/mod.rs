@@ -27,6 +27,7 @@ pub enum TaskMatch {
 pub struct Ctx<'a> {
     pub options: &'a Options,
     pub ansible: &'a dyn crate::ansible::AnsibleBackend,
+    pub yamllint: &'a crate::yamllint::YamlLintConfig,
     pub rule: &'static dyn Rule,
     pub rules: &'a RulesCollection,
     /// Set by a rule to emulate an exception of the original: the results of
@@ -668,6 +669,7 @@ impl RulesCollection {
         let ctx = Ctx {
             options: env.options,
             ansible: env.ansible,
+            yamllint: env.yamllint,
             rule,
             rules: self,
             exception: RefCell::new(None),

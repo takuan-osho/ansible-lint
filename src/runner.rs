@@ -33,6 +33,7 @@ pub struct LintResult {
 pub struct LintEnv<'a> {
     pub options: &'a Options,
     pub ansible: &'a dyn AnsibleBackend,
+    pub yamllint: &'a crate::yamllint::YamlLintConfig,
 }
 
 const INCLUSION_ACTION_NAMES: &[&str] = &[

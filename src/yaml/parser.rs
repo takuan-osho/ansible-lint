@@ -56,6 +56,9 @@ pub struct Parser {
     /// The Ansible loader rejects duplicate anchors. The round-trip loader
     /// accepts them.
     pub allow_duplicate_anchors: bool,
+    /// Report aliases that have no anchor (a composer check; a plain parse
+    /// does not do it).
+    pub check_aliases: bool,
 }
 
 fn perr<T>(context: Option<(&str, Mark)>, problem: &str, mark: Mark) -> R<T> {
@@ -65,7 +68,34 @@ fn perr<T>(context: Option<(&str, Mark)>, problem: &str, mark: Mark) -> R<T> {
         problem: problem.to_string(),
         problem_mark: mark,
         kind: "parser",
+        py_problem: None,
     })
+}
+
+/// The `id` of a token class in PyYAML (used in its error messages).
+fn token_id(kind: Option<&TokenKind>) -> &'static str {
+    match kind {
+        Some(TokenKind::StreamStart) => "<stream start>",
+        Some(TokenKind::StreamEnd) | None => "<stream end>",
+        Some(TokenKind::Directive { .. }) => "<directive>",
+        Some(TokenKind::DocumentStart) => "<document start>",
+        Some(TokenKind::DocumentEnd) => "<document end>",
+        Some(TokenKind::BlockSequenceStart) => "<block sequence start>",
+        Some(TokenKind::BlockMappingStart) => "<block mapping start>",
+        Some(TokenKind::BlockEnd) => "<block end>",
+        Some(TokenKind::FlowSequenceStart) => "[",
+        Some(TokenKind::FlowMappingStart) => "{",
+        Some(TokenKind::FlowSequenceEnd) => "]",
+        Some(TokenKind::FlowMappingEnd) => "}",
+        Some(TokenKind::Key) => "?",
+        Some(TokenKind::Value) => ":",
+        Some(TokenKind::BlockEntry) => "-",
+        Some(TokenKind::FlowEntry) => ",",
+        Some(TokenKind::Alias(_)) => "<alias>",
+        Some(TokenKind::Anchor(_)) => "<anchor>",
+        Some(TokenKind::Tag(..)) => "<tag>",
+        Some(TokenKind::Scalar { .. }) => "<scalar>",
+    }
 }
 
 macro_rules! is {
@@ -81,6 +111,7 @@ impl Parser {
             tag_handles: HashMap::new(),
             anchors: HashMap::new(),
             allow_duplicate_anchors: false,
+            check_aliases: true,
         }
     }
 
@@ -140,7 +171,11 @@ impl Parser {
             let version = self.process_directives()?;
             if !is!(self.peek()?, TokenKind::DocumentStart) {
                 let m = self.peek_start()?;
-                return perr(None, "did not find expected <document start>", m);
+                let id = token_id(self.peek()?.map(|t| &t.kind));
+                return perr::<()>(None, "did not find expected <document start>", m).map_err(|mut e| {
+                    e.py_problem = Some(format!("expected '<document start>', but found {}", crate::yaml::value::py_str_repr(id)));
+                    e
+                }).map(|_| unreachable!());
             }
             self.next()?;
             self.anchors.clear();
@@ -231,6 +266,7 @@ impl Parser {
                         problem: "second occurrence".into(),
                         problem_mark: node.start,
                         kind: "composer",
+                        py_problem: None,
                     });
                 }
             }
@@ -243,7 +279,7 @@ impl Parser {
         if is!(self.peek()?, TokenKind::Alias(_)) {
             let t = self.next()?;
             if let TokenKind::Alias(name) = t.kind {
-                if !self.anchors.contains_key(&name) {
+                if self.check_aliases && !self.anchors.contains_key(&name) {
                     return perr(None, "found undefined alias", t.start);
                 }
                 return Ok(CNode {
@@ -421,11 +457,12 @@ impl Parser {
             }
             if !is!(self.peek()?, TokenKind::BlockEnd) {
                 let m = self.peek_start()?;
-                return perr(
-                    Some(("while parsing a block collection", first.start)),
-                    "did not find expected '-' indicator",
-                    m,
-                );
+                let id = token_id(self.peek()?.map(|t| &t.kind));
+                return perr::<()>(Some(("while parsing a block collection", first.start)),
+                    "did not find expected '-' indicator", m).map_err(|mut e| {
+                    e.py_problem = Some(format!("expected <block end>, but found {}", crate::yaml::value::py_str_repr(id)));
+                    e
+                }).map(|_| unreachable!());
             }
             let t = self.next()?;
             return Ok((items, t.end));
@@ -468,11 +505,12 @@ impl Parser {
             }
             if !is!(self.peek()?, TokenKind::BlockEnd) {
                 let m = self.peek_start()?;
-                return perr(
-                    Some(("while parsing a block mapping", first.start)),
-                    "did not find expected key",
-                    m,
-                );
+                let id = token_id(self.peek()?.map(|t| &t.kind));
+                return perr::<()>(Some(("while parsing a block mapping", first.start)),
+                    "did not find expected key", m).map_err(|mut e| {
+                    e.py_problem = Some(format!("expected <block end>, but found {}", crate::yaml::value::py_str_repr(id)));
+                    e
+                }).map(|_| unreachable!());
             }
             let t = self.next()?;
             return Ok((pairs, t.end));
@@ -507,11 +545,12 @@ impl Parser {
                         self.next()?;
                     } else {
                         let m = self.peek_start()?;
-                        return perr(
-                            Some(("while parsing a flow sequence", first.start)),
-                            "did not find expected ',' or ']'",
-                            m,
-                        );
+                        let id = token_id(self.peek()?.map(|t| &t.kind));
+                        return perr::<()>(Some(("while parsing a flow sequence", first.start)),
+                            "did not find expected ',' or ']'", m).map_err(|mut e| {
+                            e.py_problem = Some(format!("expected ',' or ']', but got {}", crate::yaml::value::py_str_repr(id)));
+                            e
+                        }).map(|_| unreachable!());
                     }
                 }
                 is_first = false;
@@ -573,11 +612,12 @@ impl Parser {
                         self.next()?;
                     } else {
                         let m = self.peek_start()?;
-                        return perr(
-                            Some(("while parsing a flow mapping", first.start)),
-                            "did not find expected ',' or '}'",
-                            m,
-                        );
+                        let id = token_id(self.peek()?.map(|t| &t.kind));
+                        return perr::<()>(Some(("while parsing a flow mapping", first.start)),
+                            "did not find expected ',' or '}'", m).map_err(|mut e| {
+                            e.py_problem = Some(format!("expected ',' or '}}', but got {}", crate::yaml::value::py_str_repr(id)));
+                            e
+                        }).map(|_| unreachable!());
                     }
                 }
                 is_first = false;

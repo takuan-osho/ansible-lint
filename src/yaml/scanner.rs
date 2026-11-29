@@ -67,6 +67,9 @@ pub struct YamlError {
     pub problem_mark: Mark,
     /// "scanner", "parser", "composer", "constructor" or "reader".
     pub kind: &'static str,
+    /// Wording of the pure-Python PyYAML parser, when it differs (yamllint
+    /// reports syntax errors with it).
+    pub py_problem: Option<String>,
 }
 
 impl std::fmt::Display for YamlError {
@@ -209,6 +212,7 @@ impl Scanner {
             problem: problem.to_string(),
             problem_mark: self.mark(),
             kind: "scanner",
+            py_problem: None,
         })
     }
 
@@ -322,10 +326,17 @@ impl Scanner {
             self.tokens.push_back(t);
             return Ok(());
         }
-        self.err(
+        let r: R<()> = self.err(
             Some(("while scanning for the next token", self.mark())),
             "found character that cannot start any token",
-        )
+        );
+        r.map_err(|mut e| {
+            e.py_problem = Some(format!(
+                "found character {} that cannot start any token",
+                crate::yaml::value::py_str_repr(&ch.to_string())
+            ));
+            e
+        })
     }
 
     fn next_possible_simple_key(&self) -> Option<usize> {
