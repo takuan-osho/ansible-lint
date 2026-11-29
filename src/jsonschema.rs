@@ -114,12 +114,24 @@ impl<'s> Validator<'s> {
         Validator { root }
     }
 
-    fn resolve_ref(&self, reference: &str) -> Option<&'s J> {
-        let pointer = reference.strip_prefix('#')?;
+    /// Resolve a `$ref`. Returns the target and the document it belongs to
+    /// (references to other bundled schema files are supported).
+    fn resolve_ref(&self, reference: &str) -> Option<(&'s J, &'s J)> {
+        let (file, pointer) = match reference.split_once('#') {
+            Some((f, p)) => (f, p),
+            None => (reference, ""),
+        };
+        let root: &'s J = if file.is_empty() {
+            self.root
+        } else {
+            let kind = file.rsplit('/').next().unwrap_or(file).trim_end_matches(".json");
+            let other: &'static J = get_schema_any(kind)?;
+            other
+        };
         if pointer.is_empty() {
-            return Some(self.root);
+            return Some((root, root));
         }
-        self.root.pointer(pointer)
+        root.pointer(pointer).map(|t| (t, root))
     }
 
     pub fn is_valid(&self, schema: &'s J, instance: &J) -> bool {
@@ -191,8 +203,12 @@ impl<'s> Validator<'s> {
             }
             match k.as_str() {
                 "$ref" => {
-                    if let Some(target) = v.as_str().and_then(|r| self.resolve_ref(r)) {
-                        self.validate(target, instance, out, first_only);
+                    if let Some((target, root)) = v.as_str().and_then(|r| self.resolve_ref(r)) {
+                        if std::ptr::eq(root, self.root) {
+                            self.validate(target, instance, out, first_only);
+                        } else {
+                            Validator::new(root).validate(target, instance, out, first_only);
+                        }
                     }
                 }
                 "type" => {
@@ -701,6 +717,11 @@ schemas!(
     "tasks",
     "vars",
 );
+
+/// A bundled schema by file name (also the ones that are only referenced).
+fn get_schema_any(name: &str) -> Option<&'static J> {
+    get_schema(name)
+}
 
 static SCHEMA_CACHE: Lazy<Mutex<HashMap<String, &'static J>>> =
     Lazy::new(|| Mutex::new(HashMap::new()));

@@ -324,6 +324,13 @@ fn run(argv: Vec<String>) -> Result<i32, Fatal> {
         }
     }
 
+    if std::env::var_os("ANSIBLE_LINT_RS_DEBUG_FILES").is_some() {
+        let mut names: Vec<String> = result.files.iter().map(|f| f.repr()).collect();
+        names.sort();
+        for n in names {
+            eprintln!("FILE {n}");
+        }
+    }
     let application = App::new(&options);
     application.render_matches(&result.matches);
     ansible_lint::mockings::perform_mockings_cleanup(&options);

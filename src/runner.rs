@@ -1168,14 +1168,15 @@ impl<'a> Runner<'a> {
             return vec![];
         };
         vec![Lintable::with(
-            &pyutil::path_str(&tmp),
+            &lintable.name,
             LintableArgs {
                 content: Some(text),
                 kind: Some("yaml".into()),
                 base_kind: Some("text/yaml".into()),
                 parent: Some(lintable.clone()),
                 line_offset: offset,
-                display_name: Some(lintable.name.clone()),
+                display_name: None,
+                path_override: Some(tmp),
             },
         )]
     }

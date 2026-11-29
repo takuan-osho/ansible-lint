@@ -287,7 +287,11 @@ pub fn make_temp_file(prefix: &str, suffix: &str, content: &str) -> std::io::Res
         .map(|d| d.subsec_nanos())
         .unwrap_or(0);
     let name = format!("{prefix}{:x}{:x}{:x}{suffix}", std::process::id(), nanos, n);
-    let path = pyutil::resolve(&std::env::temp_dir()).join(name);
+    // Python's `tempfile` does not resolve symbolic links of the directory.
+    let tmp = std::env::var("TMPDIR")
+        .map(|t| PathBuf::from(t.trim_end_matches('/')))
+        .unwrap_or_else(|_| std::env::temp_dir());
+    let path = tmp.join(name);
     std::fs::write(&path, content)?;
     TEMP_FILES.lock().unwrap().push(path.clone());
     Ok(path)
@@ -300,8 +304,11 @@ pub struct LintableArgs {
     pub base_kind: Option<String>,
     pub parent: Option<Arc<Lintable>>,
     pub line_offset: usize,
-    /// Override of `name` (used for examples inside plugins).
+    /// Override of `name` (used for include paths with arguments).
     pub display_name: Option<String>,
+    /// Read from this path instead (a temporary file holding examples of a
+    /// plugin). `name` and `abspath` stay those of the given name.
+    pub path_override: Option<PathBuf>,
 }
 
 impl Lintable {
@@ -369,6 +376,10 @@ impl Lintable {
         }
         if let Some(n) = args.display_name {
             display = n;
+        }
+        if let Some(p) = args.path_override {
+            filename = pyutil::path_str(&p);
+            path = p;
         }
         let mut lintable = Lintable {
             path,
