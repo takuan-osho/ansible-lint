@@ -347,6 +347,18 @@ fn run(argv: Vec<String>) -> Result<i32, Fatal> {
     ansible_lint::mockings::perform_mockings_cleanup(&options);
     file_utils::cleanup_temp_files();
     release_lock(lock);
+    {
+        let mocked = ansible_lint::rules::builtin::jinja::MOCKED_FILTERS
+            .lock()
+            .unwrap()
+            .clone();
+        if !mocked.is_empty() {
+            ansible_lint::log_warning!(
+                "The following filters were mocked during the run: {}",
+                mocked.join(",")
+            );
+        }
+    }
     Ok(application.report_outcome(&result.matches, &result.files, mark_as_success))
 }
 

@@ -23,3 +23,4 @@ pub mod runner;
 pub mod mockings;
 pub mod pyhelper;
 pub mod yamllint;
+pub mod pyfmt;

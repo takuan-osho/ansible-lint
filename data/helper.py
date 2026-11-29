@@ -134,10 +134,269 @@ def validate_args(req):
             return {"result": "passed"}
 
 
+JINJA = {"env": None, "mocked": [], "core_2_19": None}
+
+IGNORED_RE = re.compile(
+    "|".join(
+        [
+            r"^Object of type method is not JSON serializable",
+            r"^Unexpected templating type error occurred on",
+            r"^obj must be a list of dicts or a nested dict$",
+            r"^the template file (.*) could not be found for the lookup$",
+            r"could not locate file in lookup",
+            r"unable to locate collection",
+            r"^Error in (.*)is undefined$",
+            r"^Mandatory variable (.*) not defined.$",
+            r"is undefined",
+            r"Unrecognized type <<class 'ansible.template.AnsibleUndefined'>> for (.*) filter <value>$",
+            r"^The '(.*)' test expects a dictionary$",
+            r"An unhandled exception occurred while templating (.*). Error was a <class 'ansible.errors.AnsibleFilterError'>, original message: The (.*) test expects a dictionary$",
+            r"can only concatenate list \(not \"_AnsibleTaggedStr\"\) to list",
+            r"can only concatenate str \(not \"_AnsibleTaggedStr\"\) to str",
+            r"can only concatenate list \(not \"UndefinedMarker\"\) to list",
+            r"can only concatenate str \(not \"UndefinedMarker\"\) to str",
+            r"can only concatenate list \(not \"AnsibleUndefined\"\) to list",
+            r"can only concatenate str \(not \"AnsibleUndefined\"\) to str",
+            r"can only concatenate list \(not \"StrictUndefined\"\) to list",
+            r"can only concatenate str \(not \"StrictUndefined\"\) to str",
+            r"can only concatenate list \(not \"ChainableUndefined\"\) to list",
+            r"can only concatenate str \(not \"ChainableUndefined\"\) to str",
+        ],
+    ),
+    flags=re.MULTILINE | re.DOTALL,
+)
+ANSIBLE_ERROR_RE = re.compile(
+    (
+        r"^(?P<error>.*): (?P<detail>.*)\. String: (?P<string>.*)$"
+        r"|An unhandled exception occurred while templating '.*'\. Error was a .*, original message: (?P<nested_error>.*)"
+    ),
+    flags=re.MULTILINE,
+)
+
+
+def _jinja_env():
+    import jinja2
+
+    if JINJA["env"] is None:
+        JINJA["env"] = jinja2.Environment(trim_blocks=False)
+    env = JINJA["env"]
+    env.keep_trailing_newline = True
+    env.lstrip_blocks = False
+    env.trim_blocks = False
+    env.autoescape = True
+    env.newline_sequence = "\n"
+    return env
+
+
+def _trusted():
+    try:
+        from ansible._internal._datatag._tags import TrustedAsTemplate
+
+        return TrustedAsTemplate
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _trust(value):
+    trusted = _trusted()
+    if trusted is None:
+        return value
+    if isinstance(value, str):
+        return trusted().tag(value)
+    if isinstance(value, dict):
+        return {k: _trust(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_trust(v) for v in value]
+    return value
+
+
+def _is_core_2_19():
+    if JINJA["core_2_19"] is None:
+        from ansible.release import __version__
+
+        parts = [int(x) for x in re.findall(r"\d+", __version__)[:2]]
+        JINJA["core_2_19"] = tuple(parts) >= (2, 19)
+    return JINJA["core_2_19"]
+
+
+def _has_lookup_function_calls(varname):
+    from jinja2 import Environment, nodes
+    from jinja2.exceptions import TemplateError
+
+    lookup_names = {"lookup", "query", "q"}
+    try:
+        env = Environment(autoescape=True)
+        ast_tree = env.parse(varname)
+        for node in ast_tree.find_all(nodes.Call):
+            if isinstance(node.node, nodes.Name) and node.node.name in lookup_names:
+                return True
+    except (TemplateError, AttributeError):
+        return bool(re.search(r"\(?(lookup|query|q)\)?\s*\(", varname))
+    else:
+        return False
+
+
+def _mock_filter(left, *args, **kwargs):
+    return left
+
+
+def _ansible_template(basedir, varname, templatevars):
+    from ansible.errors import AnsibleError
+    from ansible.parsing.dataloader import DataLoader
+    from ansible.template import Templar
+
+    filter_error = "template error while templating string:"
+    lookup_error = "was found, however lookups were disabled from templating"
+    re_filter_fqcn = re.compile(r"\w+\.\w+\.\w+")
+    re_filter_in_err = re.compile(r"Could not load \"(\w+)\"")
+    re_valid_filter = re.compile(r"^\w+(\.\w+\.\w+)?$")
+    if os.path.basename(basedir) == "tasks":
+        basedir = os.path.dirname(basedir)
+    dataloader = DataLoader()
+    dataloader.set_basedir(basedir)
+    templar = Templar(dataloader, variables=templatevars)
+    kwargs = {"fail_on_undefined": False}
+    if _has_lookup_function_calls(str(varname)):
+        if _is_core_2_19():
+            return varname
+        kwargs["disable_lookups"] = True
+    trusted = _trusted()
+    for _i in range(10):
+        try:
+            if trusted and not isinstance(varname, trusted):
+                varname = trusted().tag(varname)
+            templated = templar.template(varname, **kwargs)
+        except AnsibleError as exc:
+            if lookup_error in exc.message:
+                return varname
+            if exc.message.startswith(filter_error):
+                match = re_filter_in_err.search(exc.message)
+                if match:
+                    missing_filter = match.group(1)
+                else:
+                    match = re_filter_fqcn.search(exc.message)
+                    if match:
+                        missing_filter = match.group(0)
+                    else:
+                        missing_filter = exc.message.split("'")[1]
+                if not re_valid_filter.match(missing_filter):
+                    raise
+                v = templar.environment.filters
+                if not hasattr(v, "_delegatee"):
+                    raise
+                v._delegatee[missing_filter] = _mock_filter
+                if missing_filter not in JINJA["mocked"]:
+                    JINJA["mocked"].append(missing_filter)
+                continue
+            raise
+        return templated
+    return None
+
+
+def _template_check(basedir, value, variables, nodeps):
+    """Return (message, skip): the message of an invalid template, if any."""
+    from ansible.errors import AnsibleError, AnsibleFilterError, AnsibleParserError
+    from jinja2.exceptions import TemplateSyntaxError
+
+    try:
+        from ansible.errors import AnsibleTemplateSyntaxError
+    except ImportError:
+
+        class AnsibleTemplateSyntaxError:  # type: ignore[no-redef]
+            pass
+
+    try:
+        _ansible_template(basedir, value, variables)
+    except AnsibleFilterError:
+        return None, False
+    except (AnsibleError, ImportError) as exc:
+        bypass = False
+        orig_exc = exc
+        if isinstance(exc, AnsibleError) and hasattr(exc, "orig_exc") and exc.orig_exc:
+            orig_exc = exc.orig_exc
+        orig_exc_message = getattr(orig_exc, "message", str(orig_exc))
+        match = ANSIBLE_ERROR_RE.match(orig_exc_message)
+        if IGNORED_RE.search(orig_exc_message) or isinstance(
+            orig_exc, (AnsibleParserError, TypeError)
+        ):
+            bypass = True
+        elif isinstance(orig_exc, (AnsibleError, TemplateSyntaxError)) and match:
+            error = match.group("error")
+            detail = match.group("detail")
+            nested_error = match.group("nested_error")
+            if error and error.startswith("template error while templating string"):
+                bypass = False
+            elif detail and detail.startswith("unable to locate collection"):
+                bypass = True
+            elif nested_error and nested_error.startswith(
+                "Unexpected templating type error occurred on"
+            ):
+                bypass = True
+            else:
+                bypass = False
+        elif isinstance(exc, ImportError):
+            if nodeps:
+                return None, True
+            bypass = False
+        elif re.match(r"^lookup plugin (.*) not found$", exc.message):
+            bypass = True
+        elif exc.message == "A template was resolved to an Omit scalar." or (
+            isinstance(orig_exc, AnsibleTemplateSyntaxError)
+            and re.match(r"^Syntax error in template: No filter named '.*'.", exc.message)
+        ):
+            bypass = True
+        if not bypass:
+            return str(exc), False
+    except (ValueError, Exception):  # noqa: BLE001
+        # `template()` of the original only lets AnsibleError and ImportError out
+        raise
+    return None, False
+
+
+def jinja(req):
+    from jinja2.exceptions import TemplateSyntaxError
+
+    env = _jinja_env()
+    variables = _trust(req.get("variables") or {})
+    results = []
+    for item in req["items"]:
+        r = {"invalid": None, "skip": False, "tokens": None, "lex_error": None, "error": None}
+        if item.get("check", True):
+            try:
+                r["invalid"], r["skip"] = _template_check(
+                    req["basedir"], item["value"], variables, req.get("nodeps", False)
+                )
+            except BaseException as exc:  # noqa: BLE001
+                r["error"] = str(exc)
+        if r["invalid"] is None and not r["skip"] and r["error"] is None and item.get("lex") is not None:
+            try:
+                r["tokens"] = [[t[0], t[1], t[2]] for t in env.lex(item["lex"])]
+            except TemplateSyntaxError as exc:
+                r["lex_error"] = str(exc.message)
+        results.append(r)
+    return {"results": results, "mocked_filters": JINJA["mocked"]}
+
+
+def jinja_parse(req):
+    from jinja2.exceptions import TemplateSyntaxError
+
+    env = _jinja_env()
+    out = []
+    for text in req["texts"]:
+        try:
+            env.parse(text)
+            out.append(True)
+        except TemplateSyntaxError:
+            out.append(False)
+    return {"ok": out}
+
+
 HANDLERS = {
     "init": init,
     "load_plugin": load_plugin,
     "validate_args": validate_args,
+    "jinja": jinja,
+    "jinja_parse": jinja_parse,
 }
 
 
